@@ -1821,45 +1821,77 @@ async def generate_whatsapp_reply(guest_name, guest_phone, conversation_history,
 
 async def analyze_guest_response(guest_name, conversation_history, current_dossier):
     """Analyze conversation to extract and update guest dossier data"""
-    analysis_prompt = f"""Analise a conversa abaixo com o convidado {guest_name} e extraia TODAS as informacoes relevantes para o dossie de marketing.
+    # Format conversation as readable text for the AI
+    conv_text = ""
+    for msg in conversation_history:
+        sender = "CONVIDADO" if msg.get("from") == "guest" else "AGENTE"
+        conv_text += f"{sender}: {msg['text']}\n"
 
-Conversa:
-{json.dumps(conversation_history, ensure_ascii=False)}
+    dossier_text = json.dumps(current_dossier, ensure_ascii=False) if current_dossier else "{}"
 
-Dossie atual:
-{json.dumps(current_dossier, ensure_ascii=False)}
+    analysis_prompt = f"""Voce e um analista de inteligencia de mercado pecuario. Analise CUIDADOSAMENTE a conversa abaixo com o convidado "{guest_name}" e extraia TODAS as informacoes uteis.
 
-Retorne um JSON com os campos atualizados (APENAS os que voce conseguiu extrair da conversa):
+CONVERSA COMPLETA:
+{conv_text}
+
+DOSSIE EXISTENTE:
+{dossier_text}
+
+INSTRUCOES:
+1. Leia CADA mensagem do convidado com atencao
+2. Extraia informacoes EXPLICITAS (o que ele disse diretamente) e IMPLICITAS (o que se pode deduzir)
+3. Se o convidado mencionou QUALQUER coisa sobre: onde mora, o que faz, quantos animais tem, que racas gosta, se ja comprou em leiloes - registre
+4. Se a conversa ainda esta no inicio e poucas informacoes foram compartilhadas, registre o que for possivel e indique "indefinido" para o resto
+5. NUNCA retorne null para perfil_resumo - sempre escreva pelo menos uma frase sobre o convidado baseado no que sabe ate agora
+6. NUNCA retorne null para nivel_interesse - use "indefinido" se nao tiver certeza
+
+Retorne APENAS um objeto JSON valido (sem markdown, sem ```):
 {{
-    "atividade_principal": "string ou null",
-    "propriedades": ["lista de fazendas/propriedades mencionadas"],
-    "rebanho_estimado": "string ou null (ex: '500 cabecas', 'grande porte')",
+    "atividade_principal": "descricao ou null se nao mencionado",
+    "propriedades": ["lista de fazendas/propriedades"] ,
+    "rebanho_estimado": "estimativa ou null",
     "racas_interesse": ["racas mencionadas"],
     "regiao": "cidade/estado ou null",
-    "participacao_leiloes_anteriores": "string ou null",
-    "interesse_compra": "string descrevendo interesse ou null",
-    "capacidade_investimento": "string ou null (ex: 'alto', 'medio')",
-    "perfil_resumo": "resumo em 1-2 frases do perfil do convidado",
-    "informacoes_adicionais": "qualquer outra informacao relevante",
+    "participacao_leiloes_anteriores": "descricao ou null",
+    "interesse_compra": "descricao do interesse ou null",
+    "capacidade_investimento": "alto/medio/baixo/null",
+    "perfil_resumo": "OBRIGATORIO - resumo do convidado em 1-2 frases",
+    "informacoes_adicionais": "outras informacoes relevantes ou null",
     "nivel_interesse": "alto/medio/baixo/indefinido",
-    "proximo_passo": "sugestao de como conduzir a proxima interacao"
-}}
-
-IMPORTANTE: Retorne APENAS o JSON, sem markdown ou texto adicional."""
+    "proximo_passo": "sugestao para proxima interacao"
+}}"""
 
     try:
         response = await openai_client.chat.completions.create(
             model="gpt-4o",
-            messages=[{"role": "user", "content": analysis_prompt}],
-            max_tokens=500,
-            temperature=0.3
+            messages=[
+                {"role": "system", "content": "Voce e um analista de inteligencia de marketing. Retorne SOMENTE JSON valido, sem nenhum texto extra, sem markdown, sem blocos de codigo."},
+                {"role": "user", "content": analysis_prompt}
+            ],
+            max_tokens=600,
+            temperature=0.2
         )
         content = response.choices[0].message.content.strip()
+        logger.info(f"Dossier analysis raw for {guest_name}: {content[:200]}")
+
+        # Strip markdown code blocks if present
         if content.startswith("```"):
-            content = content.split("\n", 1)[1].rsplit("```", 1)[0].strip()
-        return json.loads(content)
+            content = content.split("\n", 1)[1] if "\n" in content else content[3:]
+            content = content.rsplit("```", 1)[0].strip()
+        # Strip leading/trailing non-JSON chars
+        start = content.find("{")
+        end = content.rfind("}") + 1
+        if start >= 0 and end > start:
+            content = content[start:end]
+
+        result = json.loads(content)
+        logger.info(f"Dossier analysis parsed for {guest_name}: {list(result.keys())}")
+        return result
+    except json.JSONDecodeError as e:
+        logger.error(f"Dossier JSON parse error for {guest_name}: {e} | raw: {content[:300]}")
+        return None
     except Exception as e:
-        logger.error(f"Dossier analysis error: {e}")
+        logger.error(f"Dossier analysis error for {guest_name}: {e}")
         return None
 
 
@@ -1972,6 +2004,45 @@ async def list_guests():
             return {"guests": guests}
     except Exception as e:
         logger.error(f"List guests error: {e}")
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
+
+@app.post("/api/marketing/guests/reanalyze")
+async def reanalyze_all_guests():
+    """Re-analyze all guest dossiers using the improved AI prompt"""
+    if not db_pool:
+        return JSONResponse({"error": "Database not connected"}, status_code=500)
+    try:
+        results = []
+        async with db_pool.acquire() as conn:
+            rows = await conn.fetch("""
+                SELECT id, name, conversation_history, dossier_data
+                FROM marketing_guests
+                WHERE conversation_history IS NOT NULL
+            """)
+            for r in rows:
+                conv_hist = json.loads(r["conversation_history"]) if r["conversation_history"] else []
+                guest_msgs = [m for m in conv_hist if m.get("from") == "guest"]
+                if not guest_msgs:
+                    results.append({"name": r["name"], "status": "skipped", "reason": "no guest messages"})
+                    continue
+                dossier = json.loads(r["dossier_data"]) if r["dossier_data"] else {}
+                analysis = await analyze_guest_response(r["name"], conv_hist, dossier)
+                if analysis:
+                    for key, value in analysis.items():
+                        if value is not None and value != "null" and value != [] and value != "":
+                            dossier[key] = value
+                    dossier["last_analysis"] = datetime.now(timezone.utc).isoformat()
+                    await conn.execute("""
+                        UPDATE marketing_guests SET dossier_data = $1::jsonb WHERE id = $2
+                    """, json.dumps(dossier, ensure_ascii=False), r["id"])
+                    results.append({"name": r["name"], "status": "updated", "fields": [k for k, v in analysis.items() if v and v != "null"]})
+                else:
+                    results.append({"name": r["name"], "status": "analysis_failed"})
+        return {"results": results}
+    except Exception as e:
+        logger.error(f"Reanalyze error: {e}")
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
@@ -2231,15 +2302,16 @@ async def whatsapp_webhook(request: Request):
                     "twilio_status": send_result.get("status") if send_result else "error"
                 })
 
-            # Analyze conversation to update dossier (every 3 messages from guest)
+            # Analyze conversation to update dossier on EVERY guest message
             guest_msgs = [m for m in conv_hist if m.get("from") == "guest"]
-            if len(guest_msgs) >= 2 and len(guest_msgs) % 2 == 0:
-                analysis = await analyze_guest_response(guest_name, conv_hist, dossier)
-                if analysis:
-                    for key, value in analysis.items():
-                        if value and value != "null" and value != []:
-                            dossier[key] = value
-                    dossier["last_analysis"] = datetime.now(timezone.utc).isoformat()
+            logger.info(f"Guest {guest_name}: {len(guest_msgs)} msgs from guest, running analysis")
+            analysis = await analyze_guest_response(guest_name, conv_hist, dossier)
+            if analysis:
+                for key, value in analysis.items():
+                    if value is not None and value != "null" and value != [] and value != "":
+                        dossier[key] = value
+                dossier["last_analysis"] = datetime.now(timezone.utc).isoformat()
+                logger.info(f"Dossier updated for {guest_name}: {list(k for k,v in dossier.items() if v)}")
 
             # Update status based on conversation progress
             new_status = row["status"]
@@ -2318,13 +2390,13 @@ async def sms_webhook(request: Request):
                 })
 
             guest_msgs = [m for m in conv_hist if m.get("from") == "guest"]
-            if len(guest_msgs) >= 2 and len(guest_msgs) % 2 == 0:
-                analysis = await analyze_guest_response(guest_name, conv_hist, dossier)
-                if analysis:
-                    for key, value in analysis.items():
-                        if value and value != "null" and value != []:
-                            dossier[key] = value
-                    dossier["last_analysis"] = datetime.now(timezone.utc).isoformat()
+            logger.info(f"SMS Guest {guest_name}: {len(guest_msgs)} msgs, running analysis")
+            analysis = await analyze_guest_response(guest_name, conv_hist, dossier)
+            if analysis:
+                for key, value in analysis.items():
+                    if value is not None and value != "null" and value != [] and value != "":
+                        dossier[key] = value
+                dossier["last_analysis"] = datetime.now(timezone.utc).isoformat()
 
             new_status = row["status"]
             if len(guest_msgs) >= 1:
@@ -2525,13 +2597,14 @@ async def whatsapp_incoming(request: Request):
                 })
 
             guest_msgs = [m for m in conv_hist if m.get("from") == "guest"]
-            if len(guest_msgs) >= 2 and len(guest_msgs) % 2 == 0:
-                analysis = await analyze_guest_response(guest_name, conv_hist, dossier)
-                if analysis:
-                    for key, value in analysis.items():
-                        if value and value != "null" and value != []:
-                            dossier[key] = value
-                    dossier["last_analysis"] = datetime.now(timezone.utc).isoformat()
+            logger.info(f"WA Guest {guest_name}: {len(guest_msgs)} msgs, running analysis")
+            analysis = await analyze_guest_response(guest_name, conv_hist, dossier)
+            if analysis:
+                for key, value in analysis.items():
+                    if value is not None and value != "null" and value != [] and value != "":
+                        dossier[key] = value
+                dossier["last_analysis"] = datetime.now(timezone.utc).isoformat()
+                logger.info(f"WA Dossier updated for {guest_name}")
 
             new_status = row["status"]
             if len(guest_msgs) >= 1:
