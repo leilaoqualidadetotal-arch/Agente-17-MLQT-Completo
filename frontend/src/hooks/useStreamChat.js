@@ -121,7 +121,17 @@ export function useStreamChat() {
       const userMsg = { role: 'user', content: `Analise este arquivo que enviei: **${file.name}**\n\n\`\`\`\n${truncatedDisplay}\n\`\`\``, id: Date.now() };
       setMessages(prev => [...prev, userMsg]);
 
-      await sendMessage(`Eu acabei de enviar o arquivo "${file.name}". Aqui esta o conteudo completo extraido do arquivo. Analise todas as informacoes, salve dados relevantes na memoria e atualize os dossies dos compradores mencionados:\n\n${fileContext}`);
+      await sendMessage(`DOCUMENTO RECEBIDO: "${file.name}" (${data.chars} caracteres)
+
+INSTRUCOES DE PROCESSAMENTO AUTOMATICO:
+1. Identifique o TIPO do documento (fechamento de leilao, catalogo, planilha, lista de contatos, etc.)
+2. Salve na memoria com saveMemory usando a categoria adequada
+3. Se contem dados de compradores/leilao: processe CADA comprador com updateBuyerDossier
+4. Se contem dados de mercado/genetica/financeiro: salve na memoria
+5. Ao final, relatorio: compradores criados, atualizados, e proximos passos
+
+CONTEUDO COMPLETO:
+${fileContext}`);
     } catch (e) {
       setMessages(prev => [...prev, { role: 'assistant', content: 'Erro ao fazer upload do arquivo.', error: true, id: Date.now() }]);
     } finally {

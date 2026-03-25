@@ -5,8 +5,9 @@
 - Frontend: React
 - WhatsApp: whatsapp-web.js + Chromium (porta 8085)
 
-## Credenciais de Producao
-- Rodrigo Canabrava: rodrigo@rcagropecuaria.com / rc2025
+## Credenciais
+- Roberth: roberth@rcagropecuaria.com.br / Villa667
+- Rodrigo: rodrigo@rcagropecuaria.com / rc2025
 - Dev: test@test.com / test
 
 ## Funcionalidades Implementadas
@@ -14,8 +15,15 @@
 ### Core
 - Autenticacao (login/registro/logout)
 - Chat principal com IA (GPT-4o) e 10 ferramentas automaticas
-- Upload de documentos (PDF, Excel, Word, TXT, CSV) com extracao automatica
+- Upload de documentos (PDF, Excel, Word, TXT, CSV) com extracao e processamento automatico
 - Memoria semantica de longo prazo (saveMemory/recallMemory com pgvector)
+
+### Inteligencia Semantica
+- Classificacao automatica de documentos (fechamento, catalogo, planilha, lista de contatos)
+- Resolucao de identidade de compradores (variacoes de nome, abreviacoes, aliases)
+- Busca semantica por nome exato, parcial, reverso e aliases
+- Processamento automatico: upload -> identifica tipo -> salva na memoria -> cria dossies
+- Diferenciacao: compradores vs vendedor vs fazendas de origem vs fazendas de destino
 
 ### Compradores (Dossies)
 - updateBuyerDossier: Cria/atualiza perfis multi-edicao automaticamente
@@ -36,21 +44,22 @@
 - getMarketTrends: Cotacoes do mercado pecuario
 
 ## Fluxo de Uso Principal
-1. Usuario envia PDF/Excel com dados de leilao via chat
+1. Usuario envia PDF/Excel com dados de leilao via chat (icone de clip)
 2. Sistema extrai texto automaticamente
-3. IA analisa, identifica compradores e chama updateBuyerDossier para CADA um
-4. IA salva informacoes na memoria com saveMemory
-5. Dossies ficam disponiveis na aba Compradores
-6. Usuario pode convidar compradores via WhatsApp pela aba Marketing
-7. Sistema conduz conversa automatica e constroi dossie de marketing
+3. IA identifica tipo do documento e salva na memoria
+4. IA processa CADA comprador via updateBuyerDossier (cria ou atualiza)
+5. IA gera relatorio detalhado e sugere proximos passos
+6. Dossies ficam disponiveis na aba Compradores
+7. Usuario pode convidar compradores via WhatsApp pela aba Marketing
 
 ## Estado Atual: PRONTO PARA INICIALIZACAO
-- Banco de dados limpo (0 registros em todas as tabelas de dados)
-- 2 usuarios cadastrados (Rodrigo + dev)
-- Todas as funcionalidades validadas e testadas
+- Banco de dados 100% limpo
+- 3 usuarios: Roberth, Rodrigo, Dev
+- Todas as funcionalidades validadas end-to-end
 - WhatsApp conectado
+- Processamento automatico de documentos validado
 
-## Backlog Futuro
+## Backlog
 - P2: Enriquecimento web proativo de convidados
 - P3: Dashboard marketing com metricas
 - P3: Score de propensao a compra automatico
