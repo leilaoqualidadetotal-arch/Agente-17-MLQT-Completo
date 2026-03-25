@@ -4,20 +4,21 @@
 - Backend: FastAPI, Supabase PostgreSQL
 - Frontend: React
 - IA: OpenAI GPT-4o (tool-calling + RAG)
-- WhatsApp: Baileys (@whiskeysockets/baileys 7.0.0-rc.9) - porta 8085
+- WhatsApp: whatsapp-web.js + Chromium (porta 8085) - ESTAVEL
 - SMS Fallback: Twilio SMS (+13185798625)
 
 ## Funcionalidades Completas
 - Auth JWT, Chat IA streaming, RAG, Upload docs, Dossies multi-edicao
 - 10 tools IA (incl. marketing: addGuest, listGuests, getDetails, sendMessage)
-- WhatsApp via Baileys com QR Code, webhook incoming, resposta IA automatica
-- Analise automatica de dossie a cada 2 respostas do convidado
+- WhatsApp via whatsapp-web.js com QR Code, webhook incoming, resposta IA automatica
 - Frontend: AuthScreen, Sidebar, DossierView, GuestView, ChatComponents, WhatsAppSetup
 
-## Bug Corrigido (25/03/2026)
-- Baileys error 440 causava loop infinito de reconexao
-- Fix: delay 30s antes de reconectar, fetchLatestWaWebVersion, startLock
-- Webhook incoming testado e confirmado funcionando (IA gera respostas)
+## Historico de WhatsApp
+1. Twilio WhatsApp Sandbox -> Exigia Facebook Business (rejeitado pelo usuario)
+2. Twilio SMS -> Funcionou mas mensagens iam como SMS, nao WhatsApp
+3. Baileys v7.0.0-rc.9 -> Bug: messages.upsert nao disparava (erro 440 loop)
+4. Baileys v6.7.9 -> Erro 405 no WebSocket (bloqueio de rede Kubernetes)
+5. whatsapp-web.js + Chromium -> FUNCIONANDO (usa browser completo, bypassa restricoes)
 
 ## Backlog
 - P2: Enriquecimento web proativo
