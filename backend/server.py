@@ -53,9 +53,11 @@ Voce tem acesso a ferramentas poderosas:
 ## Instrucoes
 - Responda SEMPRE em Portugues do Brasil
 - Use as ferramentas proativamente quando o contexto exigir
-- Para perguntas sobre mercado, use getMarketTrends
-- Quando mencionarem um nome de comprador/pecuarista, considere gerar um dossie
-- Salve informacoes importantes sobre compradores e interacoes
+- SEMPRE use recallMemory antes de responder perguntas sobre o 16o leilao, compradores, lotes, resultados ou historico
+- Ao usar recallMemory, faca buscas especificas. Ex: para perguntas sobre lotes, busque "resultados lotes leilao". Para compradores, busque pelo nome ou "compradores leilao"
+- Para perguntas sobre mercado atual, use getMarketTrends
+- Quando mencionarem um nome de comprador/pecuarista, considere gerar um dossie com generateBuyerDossier
+- Salve informacoes importantes sobre compradores e interacoes com saveMemory
 - Seja profissional mas caloroso, como um consultor premium
 - Formate respostas com markdown quando apropriado (negrito, listas, tabelas)
 - Quando apresentar dados de mercado, organize em tabelas
@@ -251,9 +253,9 @@ async def tool_generate_buyer_dossier(buyer_name):
                         SELECT content, metadata, category,
                                1 - (embedding <=> $1::vector) as similarity
                         FROM auction_memories
-                        WHERE 1 - (embedding <=> $1::vector) > 0.3
+                        WHERE 1 - (embedding <=> $1::vector) > 0.15
                         ORDER BY embedding <=> $1::vector
-                        LIMIT 5
+                        LIMIT 10
                     """, emb_str)
                     memory_results = [{"content": r["content"], "category": r["category"]} for r in rows]
             except Exception as e:
@@ -316,9 +318,9 @@ async def tool_recall_memory(query):
                 SELECT content, metadata, category,
                        1 - (embedding <=> $1::vector) as similarity
                 FROM auction_memories
-                WHERE 1 - (embedding <=> $1::vector) > 0.3
+                WHERE 1 - (embedding <=> $1::vector) > 0.15
                 ORDER BY embedding <=> $1::vector
-                LIMIT 5
+                LIMIT 10
             """, emb_str)
             results = [
                 {
