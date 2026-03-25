@@ -25,30 +25,89 @@ Transformar o Agente 17 em ferramenta de inteligencia de mercado e marketing de 
 3. generateBuyerDossier - Dossie web + memoria
 4. saveMemory - Salvar na memoria vetorial
 5. recallMemory - Busca semantica na memoria
-6. updateBuyerDossier - **CRIA ou atualiza** dossie de comprador automaticamente
+6. updateBuyerDossier - CRIA ou atualiza dossie multi-edicao (suporta buyerType, destinationFarm)
 
 ### Features
-- [x] Sidebar: Conversas persistentes + Compradores (22+ perfis)
-- [x] Dossie completo: identificacao, compras, potencial, evento, web, notas
-- [x] Enriquecimento web (Tavily)
+- [x] Sidebar: Conversas persistentes + Compradores (34 perfis limpos)
+- [x] Dossie multi-edicao: identidade consolidada, historico geral, tabs por edicao, lotes detalhados
+- [x] Enriquecimento web (Tavily) com busca especial para fazendas/empresas
 - [x] Upload de arquivos (PDF, XLSX, DOCX, TXT, CSV, MD)
-- [x] Export de dossies em PDF (ReportLab)
+- [x] Export de dossies em PDF (atualizado para modelo multi-edicao)
 - [x] Auto-criacao de perfis para novos compradores
 - [x] Auto-atualizacao de dossies com novas informacoes
 - [x] Autenticacao JWT (register/login/logout)
+- [x] Classificacao de compradores por tipo (pessoa/fazenda/empresa)
+- [x] Avatares visuais diferenciados: circulo (pessoa), verde arredondado (fazenda), azul quadrado (empresa)
+- [x] Tabela de lotes detalhada: Lote, Qtd, Raca, Sexo, Peso @, R$/@, Total, Origem
 
-### Bug Fix (Feb 2026)
-- [x] updateBuyerDossier agora CRIA novos perfis automaticamente quando comprador nao existe
-- [x] System prompt com REGRAS CRITICAS para processamento de todos compradores de arquivos
-- [x] Novos compradores tambem salvos na memoria (auction_memories) para RAG
+### Limpeza de Dados (Mar 2026)
+- [x] Deletados 9 perfis incorretos (fazendas do RC, duplicatas)
+- [x] 18 perfis reconstruidos com dados detalhados do 14o leilao
+- [x] Fusao de duplicatas: Paulo de Tarso, Jose Otavio, Hugo Andreani
+- [x] Pecuaria Retiro Velho fundido com Jaques Rodrigues
+- [x] buyer_type definido para todos 34 perfis
+- [x] PDF generation atualizado para modelo multi-edicao
+- [x] Enrich endpoint atualizado para buscar proprietarios de fazendas/empresas
 
-## Remaining Backlog (P2)
-- [ ] Score de propensao de compra automatico
-- [ ] Integracao com WhatsApp
-- [ ] Multi-idioma (ES, EN)
+## Data Model - Buyer Profiles
+```json
+{
+  "identity": {
+    "full_name": "str",
+    "aliases": ["str"],
+    "companies": ["str"],
+    "farms": ["str"],
+    "destination_farms": ["str"],
+    "buyer_type": "pessoa|fazenda|empresa",
+    "city": "str",
+    "state": "str",
+    "segment": "str",
+    "owner_name": "str (for fazenda/empresa type)"
+  },
+  "overall_history": {
+    "editions_participated": [14, 16],
+    "total_invested_all_time": 0,
+    "total_lots_all_time": 0,
+    "total_animals_all_time": 0,
+    "recurrence_level": "baixo|medio|alto"
+  },
+  "editions": {
+    "14": {
+      "event_name": "str",
+      "total_invested": 0,
+      "total_lots": 0,
+      "total_animals": 0,
+      "preferred_breeds": ["str"],
+      "lots": [
+        {
+          "lot_number": 1,
+          "quantity": 70,
+          "breed": "GUZONEL",
+          "sex": "Macho",
+          "weight_at": 6.44,
+          "price_per_at": 480,
+          "total_value": 33600,
+          "origin_farm": "JEQUITAI"
+        }
+      ]
+    }
+  },
+  "web_profile": {},
+  "dossier_status": "incompleto|parcial|enriquecido|consolidado"
+}
+```
+
+## Remaining Backlog
+- [ ] (P1) Refatorar App.js em componentes menores (AuthScreen, DossierView, Sidebar)
+- [ ] (P1) Enriquecimento web para fazendas/empresas (buscar proprietarios)
+- [ ] (P2) Analise comparativa visual entre edicoes
+- [ ] (P2) Score de propensao de compra automatico
+- [ ] (P3) Integracao com WhatsApp
+- [ ] (P3) Multi-idioma (ES, EN)
 
 ## Test Credentials
 - rodrigo@rcagropecuaria.com / qualidade2025
+- test@test.com / test
 
 ## Testing History
 - Iteration 2: 11/11 backend, frontend 100%
@@ -56,3 +115,5 @@ Transformar o Agente 17 em ferramenta de inteligencia de mercado e marketing de 
 - Iteration 4: 24/24 backend, frontend 100%
 - Iteration 5: 17/17 backend, frontend 100%
 - Iteration 6: 22/22 (bug fix verified), frontend 100%
+- Iteration 7: previous session tests
+- Iteration 8: 14/14 backend + frontend 100% (cleanup verification)
