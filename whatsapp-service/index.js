@@ -13,24 +13,9 @@ let currentQR = null;
 let connectionStatus = 'initializing';
 let connectedNumber = null;
 
-// Track IDs: messages sent by the system API
+// Track message IDs to avoid processing duplicates or system-sent messages
 const sentBySystem = new Set();
-// Track IDs: messages already forwarded to webhook (dedup)
 const processedMessages = new Set();
-
-// Normalize BR phone: strip +, ensure consistent format
-function normalizePhone(phone) {
-  let n = String(phone).replace(/\D/g, '');
-  // Remove leading + if present
-  // For BR: could be 5531999394759 (13) or 553199394759 (12)
-  // Normalize to the SHORTER form (without 9th digit) for comparison
-  if (n.startsWith('55') && n.length === 13) {
-    const ddd = n.substring(2, 4);
-    const rest = n.substring(5); // skip the 9th digit
-    return `55${ddd}${rest}`;
-  }
-  return n;
-}
 
 const client = new Client({
   authStrategy: new LocalAuth({ dataPath: SESSION_DIR }),
@@ -54,15 +39,14 @@ const client = new Client({
 client.on('qr', async (qr) => {
   currentQR = await QRCode.toDataURL(qr);
   connectionStatus = 'waiting_qr';
-  console.log('[WA] QR Code pronto - escaneie com WhatsApp');
+  console.log('[WA] QR Code pronto');
 });
 
 client.on('ready', async () => {
   currentQR = null;
   connectionStatus = 'connected';
   try {
-    const info = client.info;
-    connectedNumber = info?.wid?.user || null;
+    connectedNumber = client.info?.wid?.user || null;
     console.log(`[WA] CONECTADO! Numero: ${connectedNumber}`);
   } catch(e) {
     console.log('[WA] CONECTADO!');
@@ -70,52 +54,40 @@ client.on('ready', async () => {
 });
 
 client.on('authenticated', () => console.log('[WA] Autenticado'));
-client.on('auth_failure', (msg) => {
-  console.error('[WA] Falha auth:', msg);
-  connectionStatus = 'auth_failure';
-});
-
+client.on('auth_failure', (msg) => { console.error('[WA] Falha auth:', msg); connectionStatus = 'auth_failure'; });
 client.on('disconnected', (reason) => {
   console.log(`[WA] Desconectado: ${reason}`);
-  connectionStatus = 'disconnected';
-  connectedNumber = null;
-  currentQR = null;
-  setTimeout(() => {
-    client.initialize().catch(e => console.error('[WA] Erro reinit:', e.message));
-  }, 10000);
+  connectionStatus = 'disconnected'; connectedNumber = null; currentQR = null;
+  setTimeout(() => client.initialize().catch(e => console.error('[WA] Erro reinit:', e.message)), 10000);
 });
 
-// Forward message to backend
+// Forward message to backend webhook
 async function forwardToBackend(phone, text, pushName, messageId) {
-  // Dedup check
   if (processedMessages.has(messageId)) return;
   processedMessages.add(messageId);
-  setTimeout(() => processedMessages.delete(messageId), 120000);
+  setTimeout(() => processedMessages.delete(messageId), 300000);
 
-  console.log(`[WA] >> ENCAMINHANDO ao backend: +${phone}: "${text}"`);
-
+  console.log(`[WA] >> WEBHOOK: +${phone}: "${text.substring(0, 80)}"`);
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 50000);
-
     const resp = await fetch(BACKEND_WEBHOOK, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ from: phone, body: text, pushName, messageId }),
       signal: controller.signal
     });
-
     clearTimeout(timeout);
     const result = await resp.json();
-    console.log(`[WA] << Webhook resposta: ${resp.status} -> ${JSON.stringify(result)}`);
+    console.log(`[WA] << WEBHOOK resp: ${resp.status} -> ${JSON.stringify(result)}`);
   } catch (err) {
-    console.error(`[WA] !! Webhook ERRO: ${err.message}`);
+    console.error(`[WA] !! WEBHOOK erro: ${err.message}`);
   }
 }
 
 // ========== MESSAGE HANDLERS ==========
 
-// Handler 1: 'message' event - fires for incoming messages from OTHER people
+// Handler 1: Incoming messages from OTHER people
 client.on('message', async (msg) => {
   if (msg.from.endsWith('@g.us') || msg.from === 'status@broadcast') return;
   if (!msg.body?.trim()) return;
@@ -123,56 +95,73 @@ client.on('message', async (msg) => {
   const phone = msg.from.replace('@c.us', '');
   const msgId = msg.id?._serialized || msg.id?.id || String(Date.now());
 
-  console.log(`[WA] [message] de +${phone}: "${msg.body.trim()}"`);
+  console.log(`[WA] [message] de +${phone}: "${msg.body.trim().substring(0, 80)}"`);
   await forwardToBackend(phone, msg.body.trim(), msg._data?.notifyName || '', msgId);
 });
 
-// Handler 2: 'message_create' - fires for ALL messages (backup + self-test)
+// Handler 2: ALL messages (backup for incoming + self-test detection)
 client.on('message_create', async (msg) => {
   const msgId = msg.id?._serialized || msg.id?.id || '';
 
-  // Skip messages sent by our API
+  // Skip system-sent messages
   if (sentBySystem.has(msgId)) {
     sentBySystem.delete(msgId);
     return;
   }
 
-  // Already processed by 'message' handler?
+  // Skip already processed
   if (processedMessages.has(msgId)) return;
 
-  // Case A: Message FROM another person (backup if 'message' didn't fire)
-  if (!msg.fromMe && msg.from && !msg.from.endsWith('@g.us') && msg.from !== 'status@broadcast') {
-    const phone = msg.from.replace('@c.us', '');
-    const text = msg.body?.trim();
-    if (!text) return;
+  // Skip groups and broadcasts
+  const chatId = msg.from || msg.to || '';
+  if (chatId.endsWith('@g.us') || chatId === 'status@broadcast') return;
 
-    console.log(`[WA] [message_create BACKUP] de +${phone}: "${text}"`);
+  const text = msg.body?.trim();
+  if (!text) return;
+
+  // Case A: Incoming from other person (backup if 'message' event didn't fire)
+  if (!msg.fromMe) {
+    const phone = msg.from.replace('@c.us', '').replace('@lid', '');
+    console.log(`[WA] [create-backup] de +${phone}: "${text.substring(0, 80)}"`);
     await forwardToBackend(phone, text, msg._data?.notifyName || '', msgId);
     return;
   }
 
-  // Case B: Self-test or user manually typing in a guest conversation
-  if (msg.fromMe && msg.to && !msg.to.endsWith('@g.us')) {
-    const targetPhone = msg.to.replace('@c.us', '').replace('@lid', '');
-    const text = msg.body?.trim();
-    if (!text) return;
-
-    // Check if the target is the connected number (self-test)
-    // Use normalized comparison to handle 9th digit differences
-    const normalizedTarget = normalizePhone(targetPhone);
-    const normalizedConnected = connectedNumber ? normalizePhone(connectedNumber) : '';
-
-    if (normalizedConnected && normalizedTarget === normalizedConnected) {
-      console.log(`[WA] [AUTO-TESTE] Mensagem para si mesmo: "${text}"`);
-      // In self-test, the user IS the guest. Forward their reply.
-      await forwardToBackend(targetPhone, text, 'self-test', msgId);
+  // Case B: fromMe = true -> This is either:
+  //   a) The user manually typing a reply in a guest conversation (self-test)
+  //   b) A message sent by the user from their phone (not via our API)
+  // In BOTH cases, if the message is in a 1:1 chat, we should check
+  // if the OTHER party is a guest and forward the message as their reply.
+  // 
+  // WHY: When testing with own number, the reply shows as fromMe with
+  // msg.to being a LID (internal WhatsApp ID), not a phone number.
+  // We can't match by msg.to. Instead, we ask the backend to match.
+  
+  // Get the chat to find the real phone number of the other person
+  try {
+    const chat = await msg.getChat();
+    if (chat.isGroup) return;
+    
+    // chat.id.user gives us the real phone number of the other person
+    const otherPhone = chat.id?.user || '';
+    if (!otherPhone || otherPhone.includes('lid')) {
+      // LID chat - this is likely a self-message or unresolvable
+      // Forward to backend with connected number as phone (self-test)
+      if (connectedNumber) {
+        console.log(`[WA] [self-test] "${text.substring(0, 80)}"`);
+        await forwardToBackend(connectedNumber, text, 'self-test', msgId);
+      }
       return;
     }
 
-    // Not self-test, but user typing manually in a guest chat
-    // This could be the user testing - we should NOT forward this
-    // (the agent sends messages via the API, not manually)
-    console.log(`[WA] [MANUAL] para +${targetPhone}: "${text}" (ignorando - nao e auto-teste)`);
+    console.log(`[WA] [manual-msg] chat com +${otherPhone}: "${text.substring(0, 80)}"`);
+    await forwardToBackend(otherPhone, text, '', msgId);
+  } catch(e) {
+    // Fallback: try with connected number for self-test
+    if (connectedNumber) {
+      console.log(`[WA] [fallback-self] "${text.substring(0, 80)}"`);
+      await forwardToBackend(connectedNumber, text, 'self-test', msgId);
+    }
   }
 });
 
@@ -188,68 +177,46 @@ app.get('/status', (req, res) => {
 });
 
 app.get('/qr', (req, res) => {
-  if (connectionStatus === 'connected') {
-    return res.json({ status: 'connected', number: connectedNumber, qr: null });
-  }
+  if (connectionStatus === 'connected') return res.json({ status: 'connected', number: connectedNumber, qr: null });
   res.json({ status: connectionStatus, qr: currentQR || null });
 });
 
 app.post('/send', async (req, res) => {
   const { phone, message } = req.body;
-  if (!phone || !message) {
-    return res.status(400).json({ error: 'phone e message obrigatorios' });
-  }
-  if (connectionStatus !== 'connected') {
-    return res.status(503).json({ error: 'WhatsApp nao conectado', status: connectionStatus });
-  }
+  if (!phone || !message) return res.status(400).json({ error: 'phone e message obrigatorios' });
+  if (connectionStatus !== 'connected') return res.status(503).json({ error: 'WhatsApp nao conectado', status: connectionStatus });
 
   try {
     let cleanPhone = phone.replace(/\D/g, '');
 
-    // Try to find the correct WhatsApp ID for the number
-    const chatId = cleanPhone + '@c.us';
-    let finalPhone = cleanPhone;
-    let verified = false;
+    // For BR numbers, try both formats (with and without 9th digit)
+    const phonesToTry = [cleanPhone];
+    if (cleanPhone.startsWith('55') && cleanPhone.length === 13) {
+      phonesToTry.push('55' + cleanPhone.substring(2, 4) + cleanPhone.substring(5));
+    } else if (cleanPhone.startsWith('55') && cleanPhone.length === 12) {
+      phonesToTry.push('55' + cleanPhone.substring(2, 4) + '9' + cleanPhone.substring(4));
+    }
 
-    // Skip verification for own number (self-test)
-    const normalizedClean = normalizePhone(cleanPhone);
-    const normalizedOwn = connectedNumber ? normalizePhone(connectedNumber) : '';
-    const isSelfMessage = normalizedOwn && normalizedClean === normalizedOwn;
+    let sentMsg = null;
+    let lastError = null;
 
-    if (isSelfMessage) {
-      // Sending to self - use connected number format directly
-      finalPhone = connectedNumber;
-      verified = true;
-    } else {
-      // Try to verify number on WhatsApp
-      const phonesToTry = [cleanPhone];
-      // For BR: try with/without 9th digit
-      if (cleanPhone.startsWith('55') && cleanPhone.length === 13) {
-        phonesToTry.push('55' + cleanPhone.substring(2, 4) + cleanPhone.substring(5));
-      } else if (cleanPhone.startsWith('55') && cleanPhone.length === 12) {
-        phonesToTry.push('55' + cleanPhone.substring(2, 4) + '9' + cleanPhone.substring(4));
-      }
-
-      for (const tryPhone of phonesToTry) {
-        try {
-          const numId = await client.getNumberId(tryPhone);
-          if (numId) {
-            finalPhone = numId.user;
-            verified = true;
-            break;
-          }
-        } catch(e) {}
-      }
-
-      if (!verified) {
-        console.log(`[WA] AVISO: +${cleanPhone} nao verificado. Tentando enviar...`);
+    for (const tryPhone of phonesToTry) {
+      try {
+        const chatId = tryPhone + '@c.us';
+        sentMsg = await client.sendMessage(chatId, message);
+        cleanPhone = tryPhone;
+        break;
+      } catch(e) {
+        lastError = e;
+        console.log(`[WA] Falha com ${tryPhone}: ${e.message}. Tentando proximo...`);
       }
     }
 
-    const finalChatId = finalPhone + '@c.us';
-    const sentMsg = await client.sendMessage(finalChatId, message);
-    const sentId = sentMsg.id?._serialized || sentMsg.id?.id || '';
+    if (!sentMsg) {
+      throw lastError || new Error('Falha ao enviar para todos os formatos');
+    }
 
+    const sentId = sentMsg.id?._serialized || sentMsg.id?.id || '';
     sentBySystem.add(sentId);
     setTimeout(() => sentBySystem.delete(sentId), 120000);
 
@@ -257,44 +224,27 @@ app.post('/send', async (req, res) => {
     res.json({ success: true, messageId: sentId, status: 'sent', to: cleanPhone });
   } catch (err) {
     console.error(`[WA] ERRO envio para ${phone}: ${err.message}`);
-
-    // Provide helpful error message
-    let userMsg = err.message;
-    if (err.message.includes('LID') || err.message.includes('not found')) {
-      userMsg = `Numero ${phone} nao encontrado no WhatsApp. Verifique se o numero esta correto e tem WhatsApp ativo.`;
-    }
-    res.status(500).json({ error: userMsg });
+    res.status(500).json({ error: `Erro ao enviar para ${phone}: ${err.message}` });
   }
 });
 
 app.post('/disconnect', async (req, res) => {
   try { await client.logout(); } catch(e) {}
-  connectionStatus = 'disconnected';
-  connectedNumber = null;
-  currentQR = null;
+  connectionStatus = 'disconnected'; connectedNumber = null; currentQR = null;
   res.json({ status: 'disconnected' });
 });
 
 app.post('/reconnect', async (req, res) => {
-  if (connectionStatus === 'connected') {
-    return res.json({ status: 'already_connected', number: connectedNumber });
-  }
+  if (connectionStatus === 'connected') return res.json({ status: 'already_connected', number: connectedNumber });
   const fs = require('fs');
   try { fs.rmSync(SESSION_DIR, { recursive: true, force: true }); } catch(e) {}
-  connectionStatus = 'initializing';
-  currentQR = null;
-  connectedNumber = null;
+  connectionStatus = 'initializing'; currentQR = null; connectedNumber = null;
   try { await client.destroy(); } catch(e) {}
-  setTimeout(() => {
-    client.initialize().catch(e => console.error('[WA] Erro reinit:', e.message));
-  }, 2000);
+  setTimeout(() => client.initialize().catch(e => console.error('[WA] Erro reinit:', e.message)), 2000);
   res.json({ status: 'reconnecting' });
 });
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`[WA Service] Porta ${PORT}`);
-  client.initialize().catch(e => {
-    console.error('[WA] Erro ao inicializar:', e.message);
-    connectionStatus = 'error';
-  });
+  client.initialize().catch(e => { console.error('[WA] Erro init:', e.message); connectionStatus = 'error'; });
 });

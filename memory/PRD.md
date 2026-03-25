@@ -8,18 +8,17 @@
 
 ## Bugs Corrigidos (25/03/2026)
 1. GuestView CSS faltante
-2. Baileys v7/v6 incompativeis com ambiente Kubernetes
-3. Numero BR 9o digito: banco salva +5531999394759, WhatsApp envia 553199394759
-4. Auto-teste: mensagens proprias ignoradas por falta de normalizacao
-5. "No LID for user": getNumberId falha para proprio numero - fix: skip verificacao
-6. Envio para numeros sem WhatsApp: agora verifica antes e retorna erro claro
-7. Deduplicacao de mensagens processadas
+2. Baileys incompativel com Kubernetes
+3. Numero BR 9o digito: normalizacao fuzzy no webhook
+4. "No LID for user": removido getNumberId, envio direto com fallback de formato
+5. Auto-teste: msg.to era LID interno, fix: usar chat.id.user para resolver numero real
+6. Envio tenta ambos formatos BR (com/sem 9o digito) automaticamente
+7. Deduplicacao de mensagens
 
-## Funcionalidades
-- 10 tools IA (marketing via chat)
-- WhatsApp: QR Code, envio, recebimento, resposta IA automatica
-- Normalizacao de numero BR, verificacao WhatsApp, auto-teste
-- Frontend: AuthScreen, Sidebar, DossierView, GuestView, ChatComponents, WhatsAppSetup
+## Status Producao
+- WhatsApp conectado (Roberth, +553199394759)
+- 3 convidados ativos: Roberth (em_conversa), Jaqueline (engajado), Wando (engajado)
+- Conversas IA automaticas funcionando
 
 ## Backlog
 - P2: Enriquecimento web proativo
