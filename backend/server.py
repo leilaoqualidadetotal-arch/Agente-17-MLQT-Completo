@@ -396,9 +396,6 @@ TOOLS = [
 ]
 
 
-async def setup_database():
-    global db, mongo_client
-
 def cosine_similarity(a, b):
     """Calculate cosine similarity between two vectors"""
     a = np.array(a, dtype=np.float32)
@@ -408,6 +405,7 @@ def cosine_similarity(a, b):
     return float(dot / norm) if norm > 0 else 0.0
 
 async def setup_database():
+    global db, mongo_client
     if not MONGO_URL:
         logger.warning("MONGO_URL not set, skipping database setup")
         return
@@ -558,7 +556,7 @@ async def tool_generate_buyer_dossier(buyer_name):
 
 
 async def tool_save_memory(content, category="general"):
-    if not db:
+    if db is None:
         return json.dumps({"status": "error", "message": "Memoria nao disponivel (banco de dados nao conectado)"})
     try:
         embedding_resp = await openai_client.embeddings.create(
@@ -579,7 +577,7 @@ async def tool_save_memory(content, category="general"):
 
 
 async def tool_recall_memory(query):
-    if not db:
+    if db is None:
         return json.dumps({"status": "error", "message": "Memoria nao disponivel", "results": []})
     try:
         embedding_resp = await openai_client.embeddings.create(
@@ -607,7 +605,7 @@ async def tool_recall_memory(query):
 
 async def tool_update_buyer_dossier(buyer_name, new_info, edition=None, companies="", farms="", location="", role="", buyer_type="", destination_farm="", total_invested=0, total_lots=0, total_animals=0, lots=None):
     """Create or update a buyer's multi-edition dossier with detailed lot data"""
-    if not db:
+    if db is None:
         return json.dumps({"status": "error", "message": "Database nao disponivel"})
     if lots is None:
         lots = []
@@ -986,7 +984,7 @@ def _ensure_v2_structure(old_dossier):
 
 async def tool_add_marketing_guest(guest_name, phone, context=""):
     """Add a new marketing guest and auto-send WhatsApp invitation"""
-    if not db:
+    if db is None:
         return json.dumps({"error": "Database nao conectado"})
     try:
         phone_e164 = format_phone_e164(phone)
@@ -1010,21 +1008,21 @@ async def tool_add_marketing_guest(guest_name, phone, context=""):
         }
 
         existing = await db.marketing_guests.find_one({"phone": phone_e164})
-            if existing:
-                return json.dumps({
-                    "status": "ja_existe",
-                    "message": f"Telefone ja cadastrado para {existing['name']}",
-                    "guest_id": str(existing["_id"]),
-                    "guest_name": existing["name"]
-                }, ensure_ascii=False)
+        if existing:
+            return json.dumps({
+                "status": "ja_existe",
+                "message": f"Telefone ja cadastrado para {existing['name']}",
+                "guest_id": str(existing["_id"]),
+                "guest_name": existing["name"]
+            }, ensure_ascii=False)
 
-            result = await db.marketing_guests.insert_one({
-                "name": guest_name, "phone": phone_e164, "status": "novo",
-                "dossier_data": initial_dossier, "conversation_history": [],
-                "whatsapp_status": "pending", "invited_at": datetime.now(timezone.utc),
-                "last_interaction": None, "created_at": datetime.now(timezone.utc)
-            })
-            guest_id = str(result.inserted_id)
+        result = await db.marketing_guests.insert_one({
+            "name": guest_name, "phone": phone_e164, "status": "novo",
+            "dossier_data": initial_dossier, "conversation_history": [],
+            "whatsapp_status": "pending", "invited_at": datetime.now(timezone.utc),
+            "last_interaction": None, "created_at": datetime.now(timezone.utc)
+        })
+        guest_id = str(result.inserted_id)
 
         # Generate personalized first message with context
         first_message = await generate_whatsapp_reply(
@@ -1075,7 +1073,7 @@ async def tool_add_marketing_guest(guest_name, phone, context=""):
 
 async def tool_list_marketing_guests():
     """List all marketing guests with summary"""
-    if not db:
+    if db is None:
         return json.dumps({"error": "Database nao conectado"})
     try:
         cursor = db.marketing_guests.find({}).sort("created_at", -1)
@@ -1117,7 +1115,7 @@ async def tool_list_marketing_guests():
 
 async def tool_get_guest_details(guest_name):
     """Get full details of a specific guest by name search"""
-    if not db:
+    if db is None:
         return json.dumps({"error": "Database nao conectado"})
     try:
         cursor = db.marketing_guests.find(
@@ -1178,7 +1176,7 @@ async def tool_get_guest_details(guest_name):
 
 async def tool_send_guest_message(guest_name, custom_message=""):
     """Send a WhatsApp message to an existing guest"""
-    if not db:
+    if db is None:
         return json.dumps({"error": "Database nao conectado"})
     try:
         row = await db.marketing_guests.find_one(
@@ -1351,7 +1349,7 @@ async def get_current_user(request: Request):
 
 @app.post("/api/auth/register")
 async def register(request: Request):
-    if not db:
+    if db is None:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     data = await request.json()
     name = data.get("name", "").strip()
@@ -1379,7 +1377,7 @@ async def register(request: Request):
 
 @app.post("/api/auth/login")
 async def login(request: Request):
-    if not db:
+    if db is None:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     data = await request.json()
     email = data.get("email", "").strip().lower()
@@ -1612,7 +1610,7 @@ def generate_dossier_pdf(profile_data):
 @app.get("/api/profiles/{profile_id}/pdf")
 async def download_profile_pdf(profile_id: str):
     """Generate and download a PDF dossier for a buyer"""
-    if not db:
+    if db is None:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
         from bson import ObjectId
@@ -1735,7 +1733,7 @@ async def chat(request: Request):
 
 @app.get("/api/memories")
 async def get_memories():
-    if not db:
+    if db is None:
         return JSONResponse({"memories": [], "message": "Database not connected"})
     try:
         cursor = db.auction_memories.find({}, {"embedding": 0}).sort("created_at", -1).limit(50)
@@ -1757,7 +1755,7 @@ async def get_memories():
 
 @app.get("/api/profiles")
 async def get_profiles():
-    if not db:
+    if db is None:
         return JSONResponse({"profiles": [], "message": "Database not connected"})
     try:
         cursor = db.buyer_profiles.find({}).sort("last_search", -1).limit(100)
@@ -1790,7 +1788,7 @@ async def get_profiles():
 
 @app.get("/api/profiles/{profile_id}")
 async def get_profile(profile_id: str):
-    if not db:
+    if db is None:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
         from bson import ObjectId
@@ -1811,7 +1809,7 @@ async def get_profile(profile_id: str):
 @app.post("/api/profiles/{profile_id}/enrich")
 async def enrich_profile(profile_id: str):
     """Enrich a buyer profile with web search data"""
-    if not db:
+    if db is None:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
         from bson import ObjectId
@@ -1897,7 +1895,7 @@ async def enrich_profile(profile_id: str):
 
 @app.get("/api/conversations")
 async def list_conversations():
-    if not db:
+    if db is None:
         return JSONResponse({"conversations": []})
     try:
         cursor = db.conversations.find({}, {"messages": 0}).sort("updated_at", -1).limit(50)
@@ -1917,7 +1915,7 @@ async def list_conversations():
 
 @app.get("/api/conversations/{conv_id}")
 async def get_conversation(conv_id: str):
-    if not db:
+    if db is None:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
         from bson import ObjectId
@@ -1937,7 +1935,7 @@ async def get_conversation(conv_id: str):
 
 @app.post("/api/conversations")
 async def save_conversation(request: Request):
-    if not db:
+    if db is None:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
         data = await request.json()
@@ -1973,7 +1971,7 @@ async def save_conversation(request: Request):
 
 @app.delete("/api/conversations/{conv_id}")
 async def delete_conversation(conv_id: str):
-    if not db:
+    if db is None:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
         from bson import ObjectId
@@ -2183,7 +2181,7 @@ def send_whatsapp_message(to_phone, message_body):
 @app.get("/api/marketing/guests")
 async def list_guests():
     """List all marketing guests"""
-    if not db:
+    if db is None:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
         cursor = db.marketing_guests.find({}).sort("created_at", -1)
@@ -2214,7 +2212,7 @@ async def list_guests():
 @app.post("/api/marketing/guests/reanalyze")
 async def reanalyze_all_guests():
     """Re-analyze all guest dossiers using the improved AI prompt"""
-    if not db:
+    if db is None:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
         results = []
@@ -2249,7 +2247,7 @@ async def reanalyze_all_guests():
 @app.post("/api/marketing/guests")
 async def create_guest(request: Request):
     """Create a new marketing guest and send initial WhatsApp invitation"""
-    if not db:
+    if db is None:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
         data = await request.json()
@@ -2261,7 +2259,6 @@ async def create_guest(request: Request):
 
         phone_e164 = format_phone_e164(phone)
 
-        # Initial dossier structure
         initial_dossier = {
             "nome": name,
             "telefone": phone_e164,
@@ -2281,38 +2278,27 @@ async def create_guest(request: Request):
             "created_at": datetime.now(timezone.utc).isoformat()
         }
 
-        
-            # Check if phone already exists
-            existing = await conn.fetchrow(
-                "SELECT id, name FROM marketing_guests WHERE phone = $1", phone_e164
+        existing = await db.marketing_guests.find_one({"phone": phone_e164})
+        if existing:
+            return JSONResponse(
+                {"error": f"Telefone ja cadastrado para {existing['name']}"},
+                status_code=409
             )
-            if existing:
-                return JSONResponse(
-                    {"error": f"Telefone ja cadastrado para {existing['name']}"},
-                    status_code=409
-                )
 
-            row = await conn.fetchrow("""
-                INSERT INTO marketing_guests (name, phone, status, dossier_data, whatsapp_status)
-                VALUES ($1, $2, 'novo', $3::jsonb, 'pending')
-                RETURNING id
-            """, name, phone_e164, json.dumps(initial_dossier, ensure_ascii=False))
+        result = await db.marketing_guests.insert_one({
+            "name": name, "phone": phone_e164, "status": "novo",
+            "dossier_data": initial_dossier, "conversation_history": [],
+            "whatsapp_status": "pending", "invited_at": datetime.now(timezone.utc),
+            "last_interaction": None, "created_at": datetime.now(timezone.utc)
+        })
+        guest_id = str(result.inserted_id)
 
-            guest_id = str(row["id"])
-
-        # Generate personalized first message
-        first_message = await generate_whatsapp_reply(
-            name, phone_e164,
-            [],  # empty conversation
-            initial_dossier
-        )
+        first_message = await generate_whatsapp_reply(name, phone_e164, [], initial_dossier)
         if not first_message:
             first_message = f"Ola {name}! Aqui e o Agente 17 da RC Agropecuaria. Rodrigo Canabrava gostaria de convida-lo pessoalmente para o 17o Mega Leilao Qualidade Total, dia 20 de junho na Fazenda Villa Canabrava em Bocaiuva-MG. Sera um prazer te-lo conosco! Posso te contar mais sobre o evento?"
 
-        # Send via WhatsApp/SMS
         send_result = await send_message_async(phone_e164, first_message)
 
-        # Save the sent message in conversation history
         conv_entry = {
             "from": "agent",
             "text": first_message,
@@ -2324,12 +2310,14 @@ async def create_guest(request: Request):
         whatsapp_status = "sent" if send_result and not send_result.get("error") else "error"
         status = "convidado" if whatsapp_status == "sent" else "erro_envio"
 
-        
-            await conn.execute("""
-                UPDATE marketing_guests
-                SET conversation_history = $1::jsonb, whatsapp_status = $2, status = $3
-                WHERE id = $4::uuid
-            """, json.dumps([conv_entry], ensure_ascii=False), whatsapp_status, status, guest_id)
+        await db.marketing_guests.update_one(
+            {"_id": result.inserted_id},
+            {"$set": {
+                "conversation_history": [conv_entry],
+                "whatsapp_status": whatsapp_status,
+                "status": status
+            }}
+        )
 
         return {
             "id": guest_id,
@@ -2340,8 +2328,6 @@ async def create_guest(request: Request):
             "first_message": first_message,
             "send_result": send_result
         }
-    except asyncpg.UniqueViolationError:
-        return JSONResponse({"error": "Telefone ja cadastrado"}, status_code=409)
     except Exception as e:
         logger.error(f"Create guest error: {e}")
         return JSONResponse({"error": str(e)}, status_code=500)
@@ -2350,27 +2336,25 @@ async def create_guest(request: Request):
 @app.get("/api/marketing/guests/{guest_id}")
 async def get_guest(guest_id: str):
     """Get full guest profile with conversation history"""
-    if not db:
+    if db is None:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
-        
-            row = await conn.fetchrow(
-                "SELECT * FROM marketing_guests WHERE id = $1::uuid", guest_id
-            )
-            if not row:
-                return JSONResponse({"error": "Convidado nao encontrado"}, status_code=404)
+        from bson import ObjectId
+        row = await db.marketing_guests.find_one({"_id": ObjectId(guest_id)})
+        if not row:
+            return JSONResponse({"error": "Convidado nao encontrado"}, status_code=404)
 
-            return {
-                "id": str(row["id"]),
-                "name": row["name"],
-                "phone": row["phone"],
-                "status": row["status"],
-                "dossier_data": json.loads(row["dossier_data"]) if row["dossier_data"] else {},
-                "conversation_history": json.loads(row["conversation_history"]) if row["conversation_history"] else [],
-                "whatsapp_status": row["whatsapp_status"],
-                "invited_at": row["invited_at"].isoformat() if row["invited_at"] else None,
-                "last_interaction": row["last_interaction"].isoformat() if row["last_interaction"] else None,
-            }
+        return {
+            "id": str(row["_id"]),
+            "name": row["name"],
+            "phone": row["phone"],
+            "status": row.get("status", "novo"),
+            "dossier_data": row.get("dossier_data", {}),
+            "conversation_history": row.get("conversation_history", []),
+            "whatsapp_status": row.get("whatsapp_status", "pending"),
+            "invited_at": row["invited_at"].isoformat() if row.get("invited_at") else None,
+            "last_interaction": row["last_interaction"].isoformat() if row.get("last_interaction") else None,
+        }
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
 
@@ -2378,11 +2362,11 @@ async def get_guest(guest_id: str):
 @app.delete("/api/marketing/guests/{guest_id}")
 async def delete_guest(guest_id: str):
     """Delete a marketing guest"""
-    if not db:
+    if db is None:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
-        
-            await conn.execute("DELETE FROM marketing_guests WHERE id = $1::uuid", guest_id)
+        from bson import ObjectId
+        await db.marketing_guests.delete_one({"_id": ObjectId(guest_id)})
         return {"status": "deleted"}
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
@@ -2391,48 +2375,46 @@ async def delete_guest(guest_id: str):
 @app.post("/api/marketing/guests/{guest_id}/send")
 async def send_manual_message(guest_id: str, request: Request):
     """Manually send a WhatsApp message to a guest (or let AI generate one)"""
-    if not db:
+    if db is None:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
+        from bson import ObjectId
         data = await request.json()
         message_text = data.get("message", "").strip()
 
-        
-            row = await conn.fetchrow(
-                "SELECT name, phone, conversation_history, dossier_data FROM marketing_guests WHERE id = $1::uuid",
-                guest_id
+        row = await db.marketing_guests.find_one({"_id": ObjectId(guest_id)})
+        if not row:
+            return JSONResponse({"error": "Convidado nao encontrado"}, status_code=404)
+
+        conv_hist = row.get("conversation_history", [])
+        dossier = row.get("dossier_data", {})
+
+        if not message_text:
+            message_text = await generate_whatsapp_reply(
+                row["name"], row["phone"], conv_hist, dossier
             )
-            if not row:
-                return JSONResponse({"error": "Convidado nao encontrado"}, status_code=404)
-
-            conv_hist = json.loads(row["conversation_history"]) if row["conversation_history"] else []
-            dossier = json.loads(row["dossier_data"]) if row["dossier_data"] else {}
-
-            # If no message provided, generate one with AI
             if not message_text:
-                message_text = await generate_whatsapp_reply(
-                    row["name"], row["phone"], conv_hist, dossier
-                )
-                if not message_text:
-                    return JSONResponse({"error": "Falha ao gerar mensagem"}, status_code=500)
+                return JSONResponse({"error": "Falha ao gerar mensagem"}, status_code=500)
 
-            # Send via WhatsApp/SMS
-            send_result = await send_message_async(row["phone"], message_text)
+        send_result = await send_message_async(row["phone"], message_text)
 
-            conv_entry = {
-                "from": "agent",
-                "text": message_text,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "twilio_sid": send_result.get("sid") if send_result else None,
-                "twilio_status": send_result.get("status") if send_result else "error"
-            }
-            conv_hist.append(conv_entry)
+        conv_entry = {
+            "from": "agent",
+            "text": message_text,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "twilio_sid": send_result.get("sid") if send_result else None,
+            "twilio_status": send_result.get("status") if send_result else "error"
+        }
+        conv_hist.append(conv_entry)
 
-            await conn.execute("""
-                UPDATE marketing_guests
-                SET conversation_history = $1::jsonb, last_interaction = NOW(), whatsapp_status = 'sent'
-                WHERE id = $2::uuid
-            """, json.dumps(conv_hist, ensure_ascii=False), guest_id)
+        await db.marketing_guests.update_one(
+            {"_id": ObjectId(guest_id)},
+            {"$set": {
+                "conversation_history": conv_hist,
+                "last_interaction": datetime.now(timezone.utc),
+                "whatsapp_status": "sent"
+            }}
+        )
 
         return {
             "message": message_text,
@@ -2459,76 +2441,68 @@ async def whatsapp_webhook(request: Request):
         if not from_number or not body:
             return Response(content="<Response></Response>", media_type="application/xml")
 
-        if not db:
+        if db is None:
             return Response(content="<Response></Response>", media_type="application/xml")
 
-        
-            # Find guest by phone number
-            row = await conn.fetchrow(
-                "SELECT id, name, phone, conversation_history, dossier_data, status FROM marketing_guests WHERE phone = $1",
-                from_number
-            )
+        row = await db.marketing_guests.find_one({"phone": from_number})
 
-            if not row:
-                logger.warning(f"Unknown WhatsApp sender: {from_number}")
-                return Response(content="<Response></Response>", media_type="application/xml")
+        if not row:
+            logger.warning(f"Unknown WhatsApp sender: {from_number}")
+            return Response(content="<Response></Response>", media_type="application/xml")
 
-            guest_id = str(row["id"])
-            guest_name = row["name"]
-            conv_hist = json.loads(row["conversation_history"]) if row["conversation_history"] else []
-            dossier = json.loads(row["dossier_data"]) if row["dossier_data"] else {}
+        guest_id = str(row["_id"])
+        guest_name = row["name"]
+        conv_hist = row.get("conversation_history", [])
+        dossier = row.get("dossier_data", {})
 
-            # Add incoming message to history
+        conv_hist.append({
+            "from": "guest",
+            "text": body,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "twilio_sid": message_sid,
+            "profile_name": profile_name
+        })
+
+        reply_text = await generate_whatsapp_reply(guest_name, from_number, conv_hist, dossier)
+
+        if reply_text:
+            send_result = await send_message_async(from_number, reply_text)
             conv_hist.append({
-                "from": "guest",
-                "text": body,
+                "from": "agent",
+                "text": reply_text,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
-                "twilio_sid": message_sid,
-                "profile_name": profile_name
+                "twilio_sid": send_result.get("sid") if send_result else None,
+                "twilio_status": send_result.get("status") if send_result else "error"
             })
 
-            # Generate AI reply
-            reply_text = await generate_whatsapp_reply(guest_name, from_number, conv_hist, dossier)
+        guest_msgs = [m for m in conv_hist if m.get("from") == "guest"]
+        logger.info(f"Guest {guest_name}: {len(guest_msgs)} msgs from guest, running analysis")
+        analysis = await analyze_guest_response(guest_name, conv_hist, dossier)
+        if analysis:
+            for key, value in analysis.items():
+                if value is not None and value != "null" and value != [] and value != "":
+                    dossier[key] = value
+            dossier["last_analysis"] = datetime.now(timezone.utc).isoformat()
+            logger.info(f"Dossier updated for {guest_name}: {list(k for k,v in dossier.items() if v)}")
 
-            if reply_text:
-                # Send reply via WhatsApp/SMS
-                send_result = await send_message_async(from_number, reply_text)
+        new_status = row.get("status", "novo")
+        if len(guest_msgs) >= 1:
+            new_status = "em_conversa"
+        if len(guest_msgs) >= 3:
+            new_status = "engajado"
+        if dossier.get("nivel_interesse") == "alto":
+            new_status = "qualificado"
 
-                conv_hist.append({
-                    "from": "agent",
-                    "text": reply_text,
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "twilio_sid": send_result.get("sid") if send_result else None,
-                    "twilio_status": send_result.get("status") if send_result else "error"
-                })
-
-            # Analyze conversation to update dossier on EVERY guest message
-            guest_msgs = [m for m in conv_hist if m.get("from") == "guest"]
-            logger.info(f"Guest {guest_name}: {len(guest_msgs)} msgs from guest, running analysis")
-            analysis = await analyze_guest_response(guest_name, conv_hist, dossier)
-            if analysis:
-                for key, value in analysis.items():
-                    if value is not None and value != "null" and value != [] and value != "":
-                        dossier[key] = value
-                dossier["last_analysis"] = datetime.now(timezone.utc).isoformat()
-                logger.info(f"Dossier updated for {guest_name}: {list(k for k,v in dossier.items() if v)}")
-
-            # Update status based on conversation progress
-            new_status = row["status"]
-            if len(guest_msgs) >= 1:
-                new_status = "em_conversa"
-            if len(guest_msgs) >= 3:
-                new_status = "engajado"
-            if dossier.get("nivel_interesse") == "alto":
-                new_status = "qualificado"
-
-            await conn.execute("""
-                UPDATE marketing_guests
-                SET conversation_history = $1::jsonb, dossier_data = $2::jsonb,
-                    last_interaction = NOW(), whatsapp_status = 'active', status = $3
-                WHERE id = $4::uuid
-            """, json.dumps(conv_hist, ensure_ascii=False),
-                json.dumps(dossier, ensure_ascii=False), new_status, guest_id)
+        await db.marketing_guests.update_one(
+            {"_id": row["_id"]},
+            {"$set": {
+                "conversation_history": conv_hist,
+                "dossier_data": dossier,
+                "last_interaction": datetime.now(timezone.utc),
+                "whatsapp_status": "active",
+                "status": new_status
+            }}
+        )
 
         return Response(content="<Response></Response>", media_type="application/xml")
     except Exception as e:
@@ -2550,69 +2524,68 @@ async def sms_webhook(request: Request):
         if not from_number or not body:
             return Response(content="<Response></Response>", media_type="application/xml")
 
-        if not db:
+        if db is None:
             return Response(content="<Response></Response>", media_type="application/xml")
 
-        
-            row = await conn.fetchrow(
-                "SELECT id, name, phone, conversation_history, dossier_data, status FROM marketing_guests WHERE phone = $1",
-                from_number
-            )
+        row = await db.marketing_guests.find_one({"phone": from_number})
 
-            if not row:
-                logger.warning(f"Unknown SMS sender: {from_number}")
-                return Response(content="<Response></Response>", media_type="application/xml")
+        if not row:
+            logger.warning(f"Unknown SMS sender: {from_number}")
+            return Response(content="<Response></Response>", media_type="application/xml")
 
-            guest_id = str(row["id"])
-            guest_name = row["name"]
-            conv_hist = json.loads(row["conversation_history"]) if row["conversation_history"] else []
-            dossier = json.loads(row["dossier_data"]) if row["dossier_data"] else {}
+        guest_id = str(row["_id"])
+        guest_name = row["name"]
+        conv_hist = row.get("conversation_history", [])
+        dossier = row.get("dossier_data", {})
 
+        conv_hist.append({
+            "from": "guest",
+            "text": body,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "twilio_sid": message_sid,
+            "channel": "sms"
+        })
+
+        reply_text = await generate_whatsapp_reply(guest_name, from_number, conv_hist, dossier)
+
+        if reply_text:
+            send_result = await send_message_async(from_number, reply_text)
             conv_hist.append({
-                "from": "guest",
-                "text": body,
+                "from": "agent",
+                "text": reply_text,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
-                "twilio_sid": message_sid,
+                "twilio_sid": send_result.get("sid") if send_result else None,
+                "twilio_status": send_result.get("status") if send_result else "error",
                 "channel": "sms"
             })
 
-            reply_text = await generate_whatsapp_reply(guest_name, from_number, conv_hist, dossier)
+        guest_msgs = [m for m in conv_hist if m.get("from") == "guest"]
+        logger.info(f"SMS Guest {guest_name}: {len(guest_msgs)} msgs, running analysis")
+        analysis = await analyze_guest_response(guest_name, conv_hist, dossier)
+        if analysis:
+            for key, value in analysis.items():
+                if value is not None and value != "null" and value != [] and value != "":
+                    dossier[key] = value
+            dossier["last_analysis"] = datetime.now(timezone.utc).isoformat()
 
-            if reply_text:
-                send_result = await send_message_async(from_number, reply_text)
-                conv_hist.append({
-                    "from": "agent",
-                    "text": reply_text,
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "twilio_sid": send_result.get("sid") if send_result else None,
-                    "twilio_status": send_result.get("status") if send_result else "error",
-                    "channel": "sms"
-                })
+        new_status = row.get("status", "novo")
+        if len(guest_msgs) >= 1:
+            new_status = "em_conversa"
+        if len(guest_msgs) >= 3:
+            new_status = "engajado"
+        if dossier.get("nivel_interesse") == "alto":
+            new_status = "qualificado"
 
-            guest_msgs = [m for m in conv_hist if m.get("from") == "guest"]
-            logger.info(f"SMS Guest {guest_name}: {len(guest_msgs)} msgs, running analysis")
-            analysis = await analyze_guest_response(guest_name, conv_hist, dossier)
-            if analysis:
-                for key, value in analysis.items():
-                    if value is not None and value != "null" and value != [] and value != "":
-                        dossier[key] = value
-                dossier["last_analysis"] = datetime.now(timezone.utc).isoformat()
-
-            new_status = row["status"]
-            if len(guest_msgs) >= 1:
-                new_status = "em_conversa"
-            if len(guest_msgs) >= 3:
-                new_status = "engajado"
-            if dossier.get("nivel_interesse") == "alto":
-                new_status = "qualificado"
-
-            await conn.execute("""
-                UPDATE marketing_guests
-                SET conversation_history = $1::jsonb, dossier_data = $2::jsonb,
-                    last_interaction = NOW(), whatsapp_status = 'active', status = $3
-                WHERE id = $4::uuid
-            """, json.dumps(conv_hist, ensure_ascii=False),
-                json.dumps(dossier, ensure_ascii=False), new_status, guest_id)
+        await db.marketing_guests.update_one(
+            {"_id": row["_id"]},
+            {"$set": {
+                "conversation_history": conv_hist,
+                "dossier_data": dossier,
+                "last_interaction": datetime.now(timezone.utc),
+                "whatsapp_status": "active",
+                "status": new_status
+            }}
+        )
 
         return Response(content="<Response></Response>", media_type="application/xml")
     except Exception as e:
@@ -2623,58 +2596,56 @@ async def sms_webhook(request: Request):
 @app.post("/api/marketing/guests/{guest_id}/enrich")
 async def enrich_guest(guest_id: str):
     """Enrich guest profile with web search"""
-    if not db:
+    if db is None:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
-        
-            row = await conn.fetchrow(
-                "SELECT name, dossier_data FROM marketing_guests WHERE id = $1::uuid", guest_id
-            )
-            if not row:
-                return JSONResponse({"error": "Convidado nao encontrado"}, status_code=404)
+        from bson import ObjectId
+        row = await db.marketing_guests.find_one({"_id": ObjectId(guest_id)})
+        if not row:
+            return JSONResponse({"error": "Convidado nao encontrado"}, status_code=404)
 
-            guest_name = row["name"]
-            dossier = json.loads(row["dossier_data"]) if row["dossier_data"] else {}
+        guest_name = row["name"]
+        dossier = row.get("dossier_data", {})
 
-            searches = [
-                f"{guest_name} pecuarista agropecuaria",
-                f"{guest_name} fazenda gado MG",
-                f"{guest_name} LinkedIn rural"
-            ]
-            props = dossier.get("propriedades", [])
-            if props:
-                searches.append(f"{props[0]} {guest_name}")
+        searches = [
+            f"{guest_name} pecuarista agropecuaria",
+            f"{guest_name} fazenda gado MG",
+            f"{guest_name} LinkedIn rural"
+        ]
+        props = dossier.get("propriedades", [])
+        if props:
+            searches.append(f"{props[0]} {guest_name}")
 
-            all_results = []
-            for query in searches:
-                try:
-                    results = await tavily_client.search(query=query, search_depth="basic", max_results=3)
-                    for r in results.get("results", []):
-                        all_results.append({
-                            "title": r.get("title", ""),
-                            "url": r.get("url", ""),
-                            "content": r.get("content", "")[:300]
-                        })
-                except Exception:
-                    pass
+        all_results = []
+        for query in searches:
+            try:
+                results = await tavily_client.search(query=query, search_depth="basic", max_results=3)
+                for r in results.get("results", []):
+                    all_results.append({
+                        "title": r.get("title", ""),
+                        "url": r.get("url", ""),
+                        "content": r.get("content", "")[:300]
+                    })
+            except Exception:
+                pass
 
-            # Deduplicate
-            seen = set()
-            unique = []
-            for r in all_results:
-                if r["url"] not in seen:
-                    seen.add(r["url"])
-                    unique.append(r)
+        seen = set()
+        unique = []
+        for r in all_results:
+            if r["url"] not in seen:
+                seen.add(r["url"])
+                unique.append(r)
 
-            dossier["web_profile"] = {
-                "results": unique[:10],
-                "last_enriched": datetime.now(timezone.utc).isoformat(),
-                "total_sources": len(unique)
-            }
+        dossier["web_profile"] = {
+            "results": unique[:10],
+            "last_enriched": datetime.now(timezone.utc).isoformat(),
+            "total_sources": len(unique)
+        }
 
-            await conn.execute("""
-                UPDATE marketing_guests SET dossier_data = $1::jsonb WHERE id = $2::uuid
-            """, json.dumps(dossier, ensure_ascii=False), guest_id)
+        await db.marketing_guests.update_one(
+            {"_id": ObjectId(guest_id)},
+            {"$set": {"dossier_data": dossier}}
+        )
 
         return {"status": "enriched", "results_count": len(unique)}
     except Exception as e:
@@ -2729,118 +2700,114 @@ async def whatsapp_incoming(request: Request):
 
         logger.info(f"WhatsApp incoming from {from_number} ({push_name}): {body}")
 
-        if not from_number or not body or not db:
+        if not from_number or not body or db is None:
             return {"status": "ignored"}
 
-        # Normalize phone: WhatsApp may strip the 9th digit for Brazilian numbers
-        # DB has +5531999394759, WhatsApp sends 553199394759
-        # Also handle LID (Linked ID): WhatsApp internal IDs like 180281755566083@lid
         clean_num = from_number.replace("+", "").replace("-", "").replace(" ", "").replace("@lid", "")
-
-        # Detect if this is a LID (not a real phone number)
         is_lid = "@lid" in from_number or (len(clean_num) > 13 and not clean_num.startswith("55"))
 
-        # Build variants: with/without +, with/without extra 9 for BR mobile
         phone_variants = [clean_num, f"+{clean_num}"]
-        # If BR number (starts with 55), try adding the 9th digit
         if clean_num.startswith("55") and len(clean_num) == 12:
-            # 55 + 2-digit DDD + 8-digit number -> add 9 after DDD
             ddd = clean_num[2:4]
             rest = clean_num[4:]
             phone_variants.append(f"+55{ddd}9{rest}")
             phone_variants.append(f"55{ddd}9{rest}")
-        # Also try removing the 9th digit
         if clean_num.startswith("55") and len(clean_num) == 13:
             ddd = clean_num[2:4]
-            rest = clean_num[5:]  # skip the 9
+            rest = clean_num[5:]
             phone_variants.append(f"+55{ddd}{rest}")
             phone_variants.append(f"55{ddd}{rest}")
 
         logger.info(f"Phone variants to search: {phone_variants} (is_lid={is_lid})")
 
-        
-            row = None
-            for variant in phone_variants:
-                row = await conn.fetchrow(
-                    "SELECT id, name, phone, conversation_history, dossier_data, status FROM marketing_guests WHERE REPLACE(phone, '+', '') = REPLACE($1, '+', '')",
-                    variant
-                )
-                if row:
-                    logger.info(f"Guest found with variant: {variant} -> {row['name']}")
-                    break
+        row = None
+        for variant in phone_variants:
+            clean_variant = variant.replace("+", "")
+            row = await db.marketing_guests.find_one({
+                "$expr": {
+                    "$eq": [
+                        {"$replaceAll": {"input": "$phone", "find": "+", "replacement": ""}},
+                        clean_variant
+                    ]
+                }
+            })
+            if row:
+                logger.info(f"Guest found with variant: {variant} -> {row['name']}")
+                break
 
-            # If not found by phone and we have pushName, try matching by name
-            if not row and push_name and is_lid:
-                logger.info(f"Phone lookup failed for LID, trying by pushName: {push_name}")
-                row = await conn.fetchrow(
-                    "SELECT id, name, phone, conversation_history, dossier_data, status FROM marketing_guests WHERE LOWER(name) LIKE LOWER($1) OR LOWER(name) LIKE LOWER($2)",
-                    f"%{push_name}%", f"%{push_name.split()[0]}%" if push_name else "%"
-                )
-                if row:
-                    logger.info(f"Guest found by pushName '{push_name}' -> {row['name']}")
-                    # Save LID mapping for future lookups
-                    from_number_for_reply = row['phone']
-                else:
-                    logger.warning(f"Guest not found by pushName '{push_name}' either")
+        if not row and push_name and is_lid:
+            logger.info(f"Phone lookup failed for LID, trying by pushName: {push_name}")
+            row = await db.marketing_guests.find_one({
+                "$or": [
+                    {"name": {"$regex": push_name, "$options": "i"}},
+                    {"name": {"$regex": push_name.split()[0] if push_name else "", "$options": "i"}}
+                ]
+            })
+            if row:
+                logger.info(f"Guest found by pushName '{push_name}' -> {row['name']}")
+            else:
+                logger.warning(f"Guest not found by pushName '{push_name}' either")
 
-            if not row:
-                logger.warning(f"Unknown WhatsApp sender: {from_number} (tried: {phone_variants})")
-                return {"status": "unknown_sender"}
+        if not row:
+            logger.warning(f"Unknown WhatsApp sender: {from_number} (tried: {phone_variants})")
+            return {"status": "unknown_sender"}
 
-            guest_id = str(row["id"])
-            guest_name = row["name"]
-            # Use the guest's stored phone for replies (handles LID case)
-            reply_phone = row["phone"]
-            conv_hist = json.loads(row["conversation_history"]) if row["conversation_history"] else []
-            dossier = json.loads(row["dossier_data"]) if row["dossier_data"] else {}
+        guest_id = str(row["_id"])
+        guest_name = row["name"]
+        reply_phone = row["phone"]
+        conv_hist = row.get("conversation_history", [])
+        dossier = row.get("dossier_data", {})
 
+        conv_hist.append({
+            "from": "guest",
+            "text": body,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "message_id": message_id,
+            "push_name": push_name,
+            "channel": "whatsapp"
+        })
+
+        reply_text = await generate_whatsapp_reply(guest_name, reply_phone, conv_hist, dossier)
+
+        if reply_text:
+            send_result = await send_message_async(reply_phone, reply_text)
             conv_hist.append({
-                "from": "guest",
-                "text": body,
+                "from": "agent",
+                "text": reply_text,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
-                "message_id": message_id,
-                "push_name": push_name,
+                "message_id": send_result.get("sid") if send_result else None,
+                "status": send_result.get("status") if send_result else "error",
                 "channel": "whatsapp"
             })
 
-            reply_text = await generate_whatsapp_reply(guest_name, reply_phone, conv_hist, dossier)
+        guest_msgs = [m for m in conv_hist if m.get("from") == "guest"]
+        logger.info(f"WA Guest {guest_name}: {len(guest_msgs)} msgs, running analysis")
+        analysis = await analyze_guest_response(guest_name, conv_hist, dossier)
+        if analysis:
+            for key, value in analysis.items():
+                if value is not None and value != "null" and value != [] and value != "":
+                    dossier[key] = value
+            dossier["last_analysis"] = datetime.now(timezone.utc).isoformat()
+            logger.info(f"WA Dossier updated for {guest_name}")
 
-            if reply_text:
-                send_result = await send_message_async(reply_phone, reply_text)
-                conv_hist.append({
-                    "from": "agent",
-                    "text": reply_text,
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "message_id": send_result.get("sid") if send_result else None,
-                    "status": send_result.get("status") if send_result else "error",
-                    "channel": "whatsapp"
-                })
+        new_status = row.get("status", "novo")
+        if len(guest_msgs) >= 1:
+            new_status = "em_conversa"
+        if len(guest_msgs) >= 3:
+            new_status = "engajado"
+        if dossier.get("nivel_interesse") == "alto":
+            new_status = "qualificado"
 
-            guest_msgs = [m for m in conv_hist if m.get("from") == "guest"]
-            logger.info(f"WA Guest {guest_name}: {len(guest_msgs)} msgs, running analysis")
-            analysis = await analyze_guest_response(guest_name, conv_hist, dossier)
-            if analysis:
-                for key, value in analysis.items():
-                    if value is not None and value != "null" and value != [] and value != "":
-                        dossier[key] = value
-                dossier["last_analysis"] = datetime.now(timezone.utc).isoformat()
-                logger.info(f"WA Dossier updated for {guest_name}")
-
-            new_status = row["status"]
-            if len(guest_msgs) >= 1:
-                new_status = "em_conversa"
-            if len(guest_msgs) >= 3:
-                new_status = "engajado"
-            if dossier.get("nivel_interesse") == "alto":
-                new_status = "qualificado"
-
-            await conn.execute("""
-                UPDATE marketing_guests
-                SET conversation_history = $1::jsonb, dossier_data = $2::jsonb,
-                    last_interaction = NOW(), whatsapp_status = 'active', status = $3
-                WHERE id = $4::uuid
-            """, json.dumps(conv_hist, ensure_ascii=False),
-                json.dumps(dossier, ensure_ascii=False), new_status, guest_id)
+        await db.marketing_guests.update_one(
+            {"_id": row["_id"]},
+            {"$set": {
+                "conversation_history": conv_hist,
+                "dossier_data": dossier,
+                "last_interaction": datetime.now(timezone.utc),
+                "whatsapp_status": "active",
+                "status": new_status
+            }}
+        )
 
         return {"status": "processed", "guest": guest_name}
     except Exception as e:
