@@ -1,65 +1,59 @@
-# Agente 17 MLQT - PRD
+# Agente 17 - PRD (Product Requirements Document)
 
-## Original Problem Statement
-Transformar o Agente 17 em ferramenta de inteligencia de mercado e marketing de elite para o 17o Mega Leilao Qualidade Total da RC Agropecuaria.
+## Problema Original
+Ferramenta de inteligencia de mercado e marketing para empresa de leiloes de gado (RC Agropecuaria). Sistema inteligente para analise de compradores, gestao de dossies e marketing via WhatsApp.
 
-## Architecture
-- **Frontend**: React 18 (7 component files) on port 3000
-- **Backend**: FastAPI (Python) on port 8001
-- **Database**: Supabase PostgreSQL with pgvector
-- **AI**: OpenAI GPT-4o with function calling (streaming SSE)
-- **Web Search**: Tavily API
-- **WhatsApp**: Twilio WhatsApp API
-- **Auth**: JWT + bcrypt
+## Personas
+- **Operador de Leilao**: Usa o chat para consultas, analisa dossies de compradores
+- **Marketing**: Adiciona convidados, acompanha conversas WhatsApp automaticas
 
-## Frontend Architecture (Refactored Mar 2026)
-```
-src/
-  App.js (200 lines - main orchestrator)
-  hooks/useStreamChat.js (133 lines - chat logic)
-  components/
-    DossierView.js (237 lines - buyer dossier)
-    GuestView.js (170 lines - marketing guest + modal)
-    Sidebar.js (127 lines - 3-tab sidebar)
-    AuthScreen.js (58 lines - login/register)
-    ChatComponents.js (54 lines - message bubbles)
-```
+## Stack Tecnica
+- **Backend**: FastAPI (Python), Supabase (PostgreSQL + pgvector)
+- **Frontend**: React, CSS customizado
+- **IA**: OpenAI GPT-4o com tool-calling + RAG
+- **Integracao**: Twilio WhatsApp, Tavily Search
+- **Auth**: JWT com passlib
 
-## Current State (Mar 2026)
-- 42 compradores com dossies validados (14a e 16a edicoes)
-- Marketing tab com sistema de convidados WhatsApp
-- WhatsApp testado e funcionando (mensagem enviada e lida)
-- 44 memorias RAG limpas
+## Funcionalidades Implementadas
 
-## Features Implementadas
-- [x] Chat streaming com GPT-4o + 6 tools
-- [x] RAG com pgvector (44 memorias)
-- [x] Dossie multi-edicao com lotes detalhados
-- [x] Classificacao buyer_type: pessoa/fazenda/empresa
-- [x] Upload de arquivos (PDF, XLSX, DOCX, TXT, CSV)
-- [x] Export PDF (modelo multi-edicao)
-- [x] Enriquecimento web (Tavily)
-- [x] Autenticacao JWT
-- [x] Conversas persistentes
-- [x] Aba Marketing com sistema de convidados
-- [x] Integracao WhatsApp via Twilio (testada com sucesso)
-- [x] Conversa inteligente por IA com convidados
-- [x] Dossie automatico de convidados
-- [x] Webhook WhatsApp para receber respostas
-- [x] Refatoracao App.js (1041 -> 200 linhas, 7 componentes)
+### Core (Completo)
+- Sistema de autenticacao (login/registro) com JWT
+- Chat com IA (GPT-4o) com streaming e tool-calling
+- Sistema RAG com embeddings e busca vetorial
+- Upload e processamento de documentos (PDF, Excel)
+- Sistema de dossies multi-edicao para compradores (14o e 16o leiloes)
+- Enriquecimento web via Tavily Search
 
-## Backlog
-- [ ] (P1) Configurar webhook Twilio no Console para receber respostas
-- [ ] (P2) Analise comparativa visual entre edicoes
-- [ ] (P2) Score de propensao de compra
-- [ ] (P3) Dashboard de metricas do marketing
+### Marketing WhatsApp (Completo)
+- Aba "Marketing" no sidebar com lista de convidados
+- Modal para adicionar novos convidados (nome + telefone)
+- Integracao Twilio para envio/recebimento de mensagens WhatsApp
+- Conversas automaticas com IA (agente criativo e adaptativo)
+- Dossie automatico construido a partir das respostas do convidado
+- Webhook para receber mensagens incoming
+- Visualizacao completa do perfil e conversa do convidado (GuestView)
 
-## Test Credentials
-- rodrigo@rcagropecuaria.com / qualidade2025
+### Frontend (Refatorado)
+- Componentes modulares: AuthScreen, Sidebar, DossierView, GuestView, ChatComponents
+- Hook customizado useStreamChat para logica do chat
+- Layout responsivo com sidebar colapsavel
+
+## Bug Critico Corrigido (25/03/2026)
+- **GuestView nao renderizava**: Classe CSS `.main-area` estava faltando apos refatoracao, impedindo o layout flex de funcionar. Adicionadas 15+ classes CSS faltantes e corrigidas variaveis CSS invalidas.
+
+## Backlog Priorizado
+
+### P1 - Proximo
+- Confirmar webhook URL Twilio com usuario
+
+### P2 - Medio Prazo
+- Enriquecimento web proativo para compradores e convidados
+- Analise comparativa entre edicoes de leilao
+
+### P3 - Futuro
+- Dashboard de marketing com metricas
+- Score de propensao de compra baseado em conversas WhatsApp
+
+## Credenciais de Teste
 - test@test.com / test
-
-## Testing History
-- Iteration 8: 14/14 backend 100%
-- Iteration 9: 18/18 backend 100%
-- Iteration 10: 15/15 backend 100% (Marketing/WhatsApp)
-- Iteration 11: 15/15 backend 100% (Refactoring verification)
+- rodrigo@rcagropecuaria.com / qualidade2025
