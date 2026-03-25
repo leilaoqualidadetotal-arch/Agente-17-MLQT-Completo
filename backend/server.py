@@ -112,12 +112,28 @@ SYSTEM_PROMPT = """Voce e o **Agente 17 MLQT — Guardiao da Qualidade Total**, 
 O leilao esta na 17a edicao. O sistema armazena dados de multiplas edicoes (1a a 17a). Cada comprador possui um dossie multi-edicao com historico separado por edição.
 
 ## Suas Ferramentas
+
+### Analise e Dados
 1. **searchWeb** - Pesquisar informacoes na internet
 2. **getMarketTrends** - Cotacoes do mercado pecuario
 3. **generateBuyerDossier** - Gerar dossie de marketing sobre comprador
 4. **saveMemory** - Salvar na memoria de longo prazo
 5. **recallMemory** - Busca semantica na memoria
 6. **updateBuyerDossier** - CRIAR ou ATUALIZAR dossie de comprador (multi-edicao)
+
+### Marketing WhatsApp (NOVAS - USE SEMPRE QUE O USUARIO PEDIR)
+7. **addMarketingGuest** - Adiciona convidado e ENVIA convite automatico via WhatsApp
+8. **listMarketingGuests** - Lista TODOS os convidados de marketing com status
+9. **getGuestDetails** - Busca perfil completo e conversa WhatsApp de um convidado
+10. **sendGuestMessage** - Envia mensagem WhatsApp personalizada para um convidado
+
+## REGRAS DE MARKETING
+- Quando o usuario pedir para CONVIDAR alguem, ADICIONAR convidado, ou qualquer acao de marketing: USE as ferramentas de marketing
+- Quando pedir para LISTAR convidados: use listMarketingGuests
+- Quando perguntar sobre um convidado especifico: use getGuestDetails
+- Quando pedir para ENVIAR mensagem: use sendGuestMessage
+- Apos criar um convidado, SEMPRE salve na memoria com saveMemory
+- O sistema WhatsApp envia mensagens AUTOMATICAMENTE ao criar convidado
 
 ## REGRAS ABSOLUTAS PARA PROCESSAMENTO DE DADOS
 
@@ -251,6 +267,63 @@ TOOLS = [
                     "totalAnimals": {"type": "integer", "description": "Total de animais comprados nesta edicao"}
                 },
                 "required": ["buyerName", "newInfo"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "addMarketingGuest",
+            "description": "Adiciona um novo convidado de marketing e ENVIA automaticamente uma mensagem de convite personalizada via WhatsApp. Use quando o usuario pedir para convidar alguem, adicionar convidado, ou cadastrar pessoa para marketing.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "guestName": {"type": "string", "description": "Nome completo do convidado"},
+                    "phone": {"type": "string", "description": "Numero de telefone com DDD (ex: 31999991234 ou +5531999991234)"},
+                    "context": {"type": "string", "description": "Contexto adicional sobre o convidado para personalizar a mensagem (opcional)"}
+                },
+                "required": ["guestName", "phone"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "listMarketingGuests",
+            "description": "Lista TODOS os convidados de marketing com status, numero de mensagens e resumo do perfil. Use quando o usuario pedir para ver convidados, listar marketing, ou perguntar sobre campanhas.",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "getGuestDetails",
+            "description": "Busca o perfil COMPLETO de um convidado especifico, incluindo dossie, conversa WhatsApp e status. Use quando o usuario perguntar sobre um convidado especifico.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "guestName": {"type": "string", "description": "Nome (ou parte do nome) do convidado para buscar"}
+                },
+                "required": ["guestName"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "sendGuestMessage",
+            "description": "Envia uma mensagem WhatsApp personalizada para um convidado existente. Pode ser uma mensagem customizada ou gerada pela IA. Use quando o usuario pedir para enviar mensagem, follow-up, ou contatar um convidado.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "guestName": {"type": "string", "description": "Nome (ou parte do nome) do convidado"},
+                    "message": {"type": "string", "description": "Mensagem personalizada para enviar (opcional - se vazio, a IA gera automaticamente)"}
+                },
+                "required": ["guestName"]
             }
         }
     }
@@ -659,6 +732,282 @@ def _ensure_v2_structure(old_dossier):
     return {"identity": {"full_name": "", "aliases": [], "companies": old_id.get("companies", []), "economic_group": "", "farms": old_id.get("farms", []), "city": "", "state": "", "region": "", "segment": old_id.get("role", ""), "contact": "", "social_media": {}, "confidence_notes": ""}, "executive_summary": "", "overall_history": {"editions_participated": [], "total_invested_all_time": 0, "total_lots_all_time": 0, "total_animals_all_time": 0, "recurrence_level": "novo", "first_participation": None, "last_participation": None}, "editions": {}, "comparative_analysis": {}, "web_profile": old_dossier.get("web_profile"), "strategic_analysis": {"information_gaps": []}, "dossier_status": "incompleto", "changelog": []}
 
 
+# ===== MARKETING TOOLS (Chat-integrated) =====
+
+async def tool_add_marketing_guest(guest_name, phone, context=""):
+    """Add a new marketing guest and auto-send WhatsApp invitation"""
+    if not db_pool:
+        return json.dumps({"error": "Database nao conectado"})
+    try:
+        phone_e164 = format_phone_e164(phone)
+        initial_dossier = {
+            "nome": guest_name,
+            "telefone": phone_e164,
+            "atividade_principal": None,
+            "propriedades": [],
+            "rebanho_estimado": None,
+            "racas_interesse": [],
+            "regiao": None,
+            "participacao_leiloes_anteriores": None,
+            "interesse_compra": None,
+            "capacidade_investimento": None,
+            "perfil_resumo": context if context else None,
+            "informacoes_adicionais": context if context else None,
+            "nivel_interesse": "indefinido",
+            "web_profile": None,
+            "status_convite": "enviado",
+            "created_at": datetime.now(timezone.utc).isoformat()
+        }
+
+        async with db_pool.acquire() as conn:
+            existing = await conn.fetchrow(
+                "SELECT id, name FROM marketing_guests WHERE phone = $1", phone_e164
+            )
+            if existing:
+                return json.dumps({
+                    "status": "ja_existe",
+                    "message": f"Telefone ja cadastrado para {existing['name']}",
+                    "guest_id": str(existing["id"]),
+                    "guest_name": existing["name"]
+                }, ensure_ascii=False)
+
+            row = await conn.fetchrow("""
+                INSERT INTO marketing_guests (name, phone, status, dossier_data, whatsapp_status)
+                VALUES ($1, $2, 'novo', $3::jsonb, 'pending')
+                RETURNING id
+            """, guest_name, phone_e164, json.dumps(initial_dossier, ensure_ascii=False))
+            guest_id = str(row["id"])
+
+        # Generate personalized first message with context
+        first_message = await generate_whatsapp_reply(
+            guest_name, phone_e164, [], initial_dossier
+        )
+        if not first_message:
+            first_message = f"Ola {guest_name}! Aqui e o Agente 17 da RC Agropecuaria. Rodrigo Canabrava gostaria de convida-lo pessoalmente para o 17o Mega Leilao Qualidade Total, dia 20 de junho na Fazenda Villa Canabrava em Bocaiuva-MG. Sera um prazer te-lo conosco! Posso te contar mais sobre o evento?"
+
+        # Send via WhatsApp
+        send_result = send_whatsapp_message(phone_e164, first_message)
+
+        conv_entry = {
+            "from": "agent",
+            "text": first_message,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "twilio_sid": send_result.get("sid") if send_result else None,
+            "twilio_status": send_result.get("status") if send_result else "error"
+        }
+
+        whatsapp_ok = send_result and not send_result.get("error")
+        status = "convidado" if whatsapp_ok else "erro_envio"
+
+        async with db_pool.acquire() as conn:
+            await conn.execute("""
+                UPDATE marketing_guests
+                SET conversation_history = $1::jsonb, whatsapp_status = $2, status = $3
+                WHERE id = $4::uuid
+            """, json.dumps([conv_entry], ensure_ascii=False),
+                "sent" if whatsapp_ok else "error", status, guest_id)
+
+        result = {
+            "status": "sucesso" if whatsapp_ok else "erro_envio",
+            "guest_id": guest_id,
+            "guest_name": guest_name,
+            "phone": phone_e164,
+            "whatsapp_enviado": whatsapp_ok,
+            "mensagem_enviada": first_message,
+        }
+        if not whatsapp_ok and send_result:
+            result["erro_detalhes"] = send_result.get("error", "Erro desconhecido")
+
+        return json.dumps(result, ensure_ascii=False)
+    except Exception as e:
+        logger.error(f"tool_add_marketing_guest error: {e}")
+        return json.dumps({"status": "error", "message": str(e)})
+
+
+async def tool_list_marketing_guests():
+    """List all marketing guests with summary"""
+    if not db_pool:
+        return json.dumps({"error": "Database nao conectado"})
+    try:
+        async with db_pool.acquire() as conn:
+            rows = await conn.fetch("""
+                SELECT id, name, phone, status, whatsapp_status, dossier_data,
+                       jsonb_array_length(COALESCE(conversation_history, '[]'::jsonb)) as msg_count,
+                       created_at, last_interaction
+                FROM marketing_guests ORDER BY created_at DESC
+            """)
+
+        guests = []
+        for r in rows:
+            dossier = json.loads(r["dossier_data"]) if r["dossier_data"] else {}
+            guests.append({
+                "id": str(r["id"]),
+                "nome": r["name"],
+                "telefone": r["phone"],
+                "status": r["status"],
+                "whatsapp_status": r["whatsapp_status"],
+                "mensagens": r["msg_count"],
+                "nivel_interesse": dossier.get("nivel_interesse", "indefinido"),
+                "perfil_resumo": dossier.get("perfil_resumo", "Sem perfil ainda"),
+                "atividade": dossier.get("atividade_principal", "Nao informado"),
+                "regiao": dossier.get("regiao", "Nao informado"),
+                "criado_em": r["created_at"].isoformat() if r["created_at"] else None,
+                "ultima_interacao": r["last_interaction"].isoformat() if r["last_interaction"] else None
+            })
+
+        status_counts = {}
+        for g in guests:
+            s = g["status"]
+            status_counts[s] = status_counts.get(s, 0) + 1
+
+        return json.dumps({
+            "total_convidados": len(guests),
+            "resumo_status": status_counts,
+            "convidados": guests
+        }, ensure_ascii=False)
+    except Exception as e:
+        logger.error(f"tool_list_marketing_guests error: {e}")
+        return json.dumps({"error": str(e)})
+
+
+async def tool_get_guest_details(guest_name):
+    """Get full details of a specific guest by name search"""
+    if not db_pool:
+        return json.dumps({"error": "Database nao conectado"})
+    try:
+        async with db_pool.acquire() as conn:
+            rows = await conn.fetch("""
+                SELECT id, name, phone, status, whatsapp_status, dossier_data,
+                       conversation_history, created_at, last_interaction
+                FROM marketing_guests
+                WHERE LOWER(name) LIKE $1
+                ORDER BY created_at DESC
+            """, f"%{guest_name.lower()}%")
+
+        if not rows:
+            return json.dumps({
+                "status": "nao_encontrado",
+                "message": f"Nenhum convidado encontrado com nome '{guest_name}'"
+            }, ensure_ascii=False)
+
+        results = []
+        for r in rows:
+            dossier = json.loads(r["dossier_data"]) if r["dossier_data"] else {}
+            conv = json.loads(r["conversation_history"]) if r["conversation_history"] else []
+            guest_msgs = [m for m in conv if m.get("from") == "guest"]
+            agent_msgs = [m for m in conv if m.get("from") == "agent"]
+
+            results.append({
+                "id": str(r["id"]),
+                "nome": r["name"],
+                "telefone": r["phone"],
+                "status": r["status"],
+                "whatsapp_status": r["whatsapp_status"],
+                "dossie": {
+                    "perfil_resumo": dossier.get("perfil_resumo"),
+                    "atividade_principal": dossier.get("atividade_principal"),
+                    "propriedades": dossier.get("propriedades", []),
+                    "rebanho_estimado": dossier.get("rebanho_estimado"),
+                    "racas_interesse": dossier.get("racas_interesse", []),
+                    "regiao": dossier.get("regiao"),
+                    "interesse_compra": dossier.get("interesse_compra"),
+                    "capacidade_investimento": dossier.get("capacidade_investimento"),
+                    "nivel_interesse": dossier.get("nivel_interesse", "indefinido"),
+                    "participacao_leiloes": dossier.get("participacao_leiloes_anteriores"),
+                    "notas": dossier.get("informacoes_adicionais"),
+                },
+                "conversa": {
+                    "total_mensagens": len(conv),
+                    "mensagens_convidado": len(guest_msgs),
+                    "mensagens_agente": len(agent_msgs),
+                    "ultimas_mensagens": conv[-5:] if conv else []
+                },
+                "criado_em": r["created_at"].isoformat() if r["created_at"] else None,
+                "ultima_interacao": r["last_interaction"].isoformat() if r["last_interaction"] else None
+            })
+
+        return json.dumps({
+            "encontrados": len(results),
+            "convidados": results
+        }, ensure_ascii=False)
+    except Exception as e:
+        logger.error(f"tool_get_guest_details error: {e}")
+        return json.dumps({"error": str(e)})
+
+
+async def tool_send_guest_message(guest_name, custom_message=""):
+    """Send a WhatsApp message to an existing guest"""
+    if not db_pool:
+        return json.dumps({"error": "Database nao conectado"})
+    try:
+        async with db_pool.acquire() as conn:
+            row = await conn.fetchrow("""
+                SELECT id, name, phone, conversation_history, dossier_data, status
+                FROM marketing_guests
+                WHERE LOWER(name) LIKE $1
+                ORDER BY created_at DESC LIMIT 1
+            """, f"%{guest_name.lower()}%")
+
+        if not row:
+            return json.dumps({
+                "status": "nao_encontrado",
+                "message": f"Nenhum convidado encontrado com nome '{guest_name}'"
+            }, ensure_ascii=False)
+
+        guest_id = str(row["id"])
+        name = row["name"]
+        phone = row["phone"]
+        conv = json.loads(row["conversation_history"]) if row["conversation_history"] else []
+        dossier = json.loads(row["dossier_data"]) if row["dossier_data"] else {}
+
+        # Generate or use custom message
+        if custom_message:
+            message = custom_message
+        else:
+            message = await generate_whatsapp_reply(name, phone, conv, dossier)
+            if not message:
+                message = f"Ola {name}! Estamos ansiosos para te ver no 17o Mega Leilao Qualidade Total. Tem alguma duvida sobre o evento?"
+
+        # Send via WhatsApp
+        send_result = send_whatsapp_message(phone, message)
+        whatsapp_ok = send_result and not send_result.get("error")
+
+        conv_entry = {
+            "from": "agent",
+            "text": message,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "twilio_sid": send_result.get("sid") if send_result else None,
+            "twilio_status": send_result.get("status") if send_result else "error"
+        }
+        conv.append(conv_entry)
+
+        new_status = row["status"]
+        if whatsapp_ok and new_status == "novo":
+            new_status = "convidado"
+
+        async with db_pool.acquire() as conn:
+            await conn.execute("""
+                UPDATE marketing_guests
+                SET conversation_history = $1::jsonb, status = $2, last_interaction = NOW()
+                WHERE id = $3::uuid
+            """, json.dumps(conv, ensure_ascii=False), new_status, guest_id)
+
+        result = {
+            "status": "enviado" if whatsapp_ok else "erro_envio",
+            "convidado": name,
+            "telefone": phone,
+            "mensagem": message,
+            "whatsapp_enviado": whatsapp_ok,
+        }
+        if not whatsapp_ok and send_result:
+            result["erro_detalhes"] = send_result.get("error", "Erro desconhecido")
+
+        return json.dumps(result, ensure_ascii=False)
+    except Exception as e:
+        logger.error(f"tool_send_guest_message error: {e}")
+        return json.dumps({"error": str(e)})
+
+
 async def execute_tool(tool_name, args):
     if tool_name == "searchWeb":
         return await tool_search_web(args["query"])
@@ -680,6 +1029,14 @@ async def execute_tool(tool_name, args):
             args.get("totalInvested", 0),
             args.get("totalLots", 0), args.get("totalAnimals", 0)
         )
+    elif tool_name == "addMarketingGuest":
+        return await tool_add_marketing_guest(args["guestName"], args["phone"], args.get("context", ""))
+    elif tool_name == "listMarketingGuests":
+        return await tool_list_marketing_guests()
+    elif tool_name == "getGuestDetails":
+        return await tool_get_guest_details(args["guestName"])
+    elif tool_name == "sendGuestMessage":
+        return await tool_send_guest_message(args["guestName"], args.get("message", ""))
     else:
         return json.dumps({"error": f"Ferramenta desconhecida: {tool_name}"})
 
@@ -1045,42 +1402,47 @@ async def chat(request: Request):
                 *[{"role": m["role"], "content": m["content"]} for m in messages]
             ]
 
-            response = await openai_client.chat.completions.create(
-                model="gpt-4o",
-                messages=full_messages,
-                tools=TOOLS,
-                stream=True
-            )
+            max_rounds = 5
+            for round_num in range(max_rounds):
+                response = await openai_client.chat.completions.create(
+                    model="gpt-4o",
+                    messages=full_messages,
+                    tools=TOOLS,
+                    stream=True
+                )
 
-            collected_text = ""
-            tool_calls_data = {}
-            finish_reason = None
+                collected_text = ""
+                tool_calls_data = {}
+                finish_reason = None
 
-            async for chunk in response:
-                choice = chunk.choices[0]
-                delta = choice.delta
+                async for chunk in response:
+                    choice = chunk.choices[0]
+                    delta = choice.delta
 
-                if delta.content:
-                    collected_text += delta.content
-                    yield f"data: {json.dumps({'type': 'text', 'content': delta.content})}\n\n"
+                    if delta.content:
+                        collected_text += delta.content
+                        yield f"data: {json.dumps({'type': 'text', 'content': delta.content})}\n\n"
 
-                if delta.tool_calls:
-                    for tc in delta.tool_calls:
-                        idx = tc.index
-                        if idx not in tool_calls_data:
-                            tool_calls_data[idx] = {"id": "", "name": "", "arguments": ""}
-                        if tc.id:
-                            tool_calls_data[idx]["id"] = tc.id
-                        if tc.function:
-                            if tc.function.name:
-                                tool_calls_data[idx]["name"] = tc.function.name
-                            if tc.function.arguments:
-                                tool_calls_data[idx]["arguments"] += tc.function.arguments
+                    if delta.tool_calls:
+                        for tc in delta.tool_calls:
+                            idx = tc.index
+                            if idx not in tool_calls_data:
+                                tool_calls_data[idx] = {"id": "", "name": "", "arguments": ""}
+                            if tc.id:
+                                tool_calls_data[idx]["id"] = tc.id
+                            if tc.function:
+                                if tc.function.name:
+                                    tool_calls_data[idx]["name"] = tc.function.name
+                                if tc.function.arguments:
+                                    tool_calls_data[idx]["arguments"] += tc.function.arguments
 
-                if choice.finish_reason:
-                    finish_reason = choice.finish_reason
+                    if choice.finish_reason:
+                        finish_reason = choice.finish_reason
 
-            if finish_reason == "tool_calls" and tool_calls_data:
+                if finish_reason != "tool_calls" or not tool_calls_data:
+                    break
+
+                # Process tool calls
                 assistant_tool_calls = []
                 for idx in sorted(tool_calls_data.keys()):
                     tc = tool_calls_data[idx]
@@ -1090,12 +1452,11 @@ async def chat(request: Request):
                         "function": {"name": tc["name"], "arguments": tc["arguments"]}
                     })
 
-                assistant_msg = {
+                full_messages.append({
                     "role": "assistant",
                     "content": collected_text or None,
                     "tool_calls": assistant_tool_calls
-                }
-                full_messages.append(assistant_msg)
+                })
 
                 for tc_data in tool_calls_data.values():
                     tool_name = tc_data["name"]
@@ -1113,17 +1474,6 @@ async def chat(request: Request):
                         "tool_call_id": tc_data["id"],
                         "content": result
                     })
-
-                response2 = await openai_client.chat.completions.create(
-                    model="gpt-4o",
-                    messages=full_messages,
-                    stream=True
-                )
-
-                async for chunk2 in response2:
-                    delta2 = chunk2.choices[0].delta
-                    if delta2.content:
-                        yield f"data: {json.dumps({'type': 'text', 'content': delta2.content})}\n\n"
 
             yield f"data: {json.dumps({'type': 'done'})}\n\n"
 

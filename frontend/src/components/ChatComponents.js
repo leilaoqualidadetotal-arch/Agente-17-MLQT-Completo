@@ -1,7 +1,7 @@
 import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Search, TrendingUp, FileText, Brain, Loader2 } from 'lucide-react';
+import { Search, TrendingUp, FileText, Brain, Loader2, UserPlus, Users, MessageCircle, Send } from 'lucide-react';
 
 const TOOL_INFO = {
   searchWeb: { label: 'Pesquisando na web', Icon: Search },
@@ -10,6 +10,10 @@ const TOOL_INFO = {
   generateBuyerDossier: { label: 'Gerando dossie de comprador', Icon: FileText },
   saveMemory: { label: 'Salvando na memoria', Icon: Brain },
   recallMemory: { label: 'Consultando memoria', Icon: Brain },
+  addMarketingGuest: { label: 'Adicionando convidado', Icon: UserPlus },
+  listMarketingGuests: { label: 'Listando convidados', Icon: Users },
+  getGuestDetails: { label: 'Buscando perfil do convidado', Icon: MessageCircle },
+  sendGuestMessage: { label: 'Enviando WhatsApp', Icon: Send },
 };
 
 export function ToolStatus({ tools }) {
@@ -25,6 +29,7 @@ export function ToolStatus({ tools }) {
             <span>{info.label}</span>
             {tool.args?.query && <span className="tool-query">"{tool.args.query}"</span>}
             {tool.args?.buyerName && <span className="tool-query">"{tool.args.buyerName}"</span>}
+            {tool.args?.guestName && <span className="tool-query">"{tool.args.guestName}"</span>}
             {tool.args?.region && <span className="tool-query">{tool.args.region}</span>}
             {tool.status === 'done' && <span className="tool-check">done</span>}
           </div>

@@ -1,0 +1,81 @@
+{
+  "summary": "Iteration 13 - Marketing Chat Tools Testing Complete. All 4 new marketing tools (addMarketingGuest, listMarketingGuests, getGuestDetails, sendGuestMessage) are working correctly via the AI chat interface. Multi-round tool calls (up to 5 rounds) are functioning. Backend: 11/11 tests passed. Frontend: All UI tests passed including GuestView rendering, tool indicators, and sidebar updates.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "passed_tests": [
+    "Login flow with test@test.com / test - WORKING",
+    "Health endpoint returns OK with db_connected: true",
+    "GET /api/marketing/guests - Lists all guests correctly",
+    "GET /api/marketing/guests/{id} - Returns full guest profile",
+    "POST /api/marketing/guests - Creates new guest",
+    "POST /api/marketing/guests/{id}/send - Sends WhatsApp message",
+    "Chat tool: 'Liste todos os convidados de marketing' triggers listMarketingGuests - WORKING",
+    "Chat tool: 'Me fale sobre o convidado Rodrigo Canabrava' triggers getGuestDetails - WORKING (shows full profile with dossier and WhatsApp history)",
+    "Chat tool: 'Adicione um convidado de marketing chamado Joao Teste com telefone...' triggers addMarketingGuest - WORKING",
+    "Multi-round tool calls work (addMarketingGuest followed by saveMemory)",
+    "Frontend tool indicators show correct labels (Listando convidados, Adicionando convidado, Buscando perfil do convidado, Salvando na memoria)",
+    "Sidebar Marketing tab shows guest list with 5+ guests",
+    "GuestView component renders correctly (dimensions: 1640x1023)",
+    "GuestView shows dossier card and WhatsApp conversation card",
+    "GuestView back button returns to main chat view",
+    "Sidebar auto-refreshes after chat actions (2.5s delay)"
+  ],
+  "test_report_links": [
+    "/app/backend/tests/test_marketing_chat_tools.py",
+    "/app/test_reports/pytest/pytest_marketing_chat_tools.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [],
+  "updated_files": [
+    "/app/backend/tests/test_marketing_chat_tools.py"
+  ],
+  "success_rate": {
+    "backend": "100% (11/11 tests passed)",
+    "frontend": "100% (All UI tests passed)"
+  },
+  "test_credentials": {
+    "primary": "test@test.com / test"
+  },
+  "seed_data_creation": "Created test guests via chat: Maria Silva, TEST_Guest_*, Joao Teste",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "All 4 marketing chat tools are fully functional. The chat endpoint uses SSE streaming with tool_start/tool_end events. Multi-round tool calls work (AI can call multiple tools in sequence). The sidebar auto-refreshes 2.5s after message completion. GuestView CSS is working correctly. WhatsApp messages are queued via Twilio sandbox (may not deliver to non-opted-in numbers - expected behavior).",
+  "marketing_tools_verified": {
+    "addMarketingGuest": {
+      "status": "WORKING",
+      "description": "Creates guest + sends WhatsApp invitation automatically",
+      "frontend_label": "Adicionando convidado"
+    },
+    "listMarketingGuests": {
+      "status": "WORKING",
+      "description": "Lists all guests with status, message count, and profile summary",
+      "frontend_label": "Listando convidados"
+    },
+    "getGuestDetails": {
+      "status": "WORKING",
+      "description": "Returns full profile including dossier and WhatsApp conversation history",
+      "frontend_label": "Buscando perfil do convidado"
+    },
+    "sendGuestMessage": {
+      "status": "WORKING",
+      "description": "Sends WhatsApp message to existing guest",
+      "frontend_label": "Enviando WhatsApp"
+    }
+  },
+  "multi_round_tool_calls": {
+    "status": "WORKING",
+    "max_rounds": 5,
+    "example": "addMarketingGuest followed by saveMemory in same response"
+  },
+  "mocked_apis": {
+    "has_mocked_apis": false,
+    "mocked_apis_list": []
+  }
+}
