@@ -1,3 +1,6 @@
 2026/03/25-10:36:37.561 2d13 Reusing MANIFEST /app/whatsapp-service/wwebjs_auth/session/Default/Local Storage/leveldb/MANIFEST-000001
 2026/03/25-10:36:37.562 2d13 Recovering log #4
 2026/03/25-10:36:37.562 2d13 Reusing old log /app/whatsapp-service/wwebjs_auth/session/Default/Local Storage/leveldb/000004.log 
+2026/03/25-11:06:45.618 2d13 Level-0 table #8: started
+2026/03/25-11:06:45.620 2d13 Level-0 table #8: 13660 bytes OK
+2026/03/25-11:06:45.622 2d13 Delete type=0 #4
