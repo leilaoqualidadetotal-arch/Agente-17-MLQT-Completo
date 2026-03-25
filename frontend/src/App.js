@@ -70,7 +70,7 @@ export default function App() {
       } catch { setWhatsappStatus({ status: 'offline', connected: false }); }
     };
     checkWA();
-    const interval = setInterval(checkWA, 10000);
+    const interval = setInterval(checkWA, 30000);
     return () => clearInterval(interval);
   }, [user]);
 

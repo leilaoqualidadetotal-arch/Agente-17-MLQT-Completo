@@ -28,7 +28,7 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, Tabl
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_CENTER, TA_LEFT
 import jwt
-from passlib.context import CryptContext
+import bcrypt as _bcrypt
 from twilio.rest import Client as TwilioClient
 
 load_dotenv()
@@ -48,7 +48,11 @@ TWILIO_PHONE_NUMBER = os.environ.get("TWILIO_PHONE_NUMBER")
 MESSAGING_CHANNEL = os.environ.get("MESSAGING_CHANNEL", "whatsapp").lower()
 WHATSAPP_SERVICE_URL = os.environ.get("WHATSAPP_SERVICE_URL", "http://localhost:8085")
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+def hash_password(password: str) -> str:
+    return _bcrypt.hashpw(password.encode('utf-8'), _bcrypt.gensalt()).decode('utf-8')
+
+def verify_password(password: str, hashed: str) -> bool:
+    return _bcrypt.checkpw(password.encode('utf-8'), hashed.encode('utf-8'))
 
 openai_client = openai.AsyncOpenAI(api_key=OPENAI_API_KEY)
 tavily_client = AsyncTavilyClient(api_key=TAVILY_API_KEY)
@@ -1364,7 +1368,7 @@ async def register(request: Request):
         if existing:
             return JSONResponse({"error": "Email ja cadastrado"}, status_code=409)
 
-        password_hash = pwd_context.hash(password)
+        password_hash = hash_password(password)
         result = await db.users.insert_one({
             "name": name, "email": email, "password_hash": password_hash, "role": "user", "created_at": datetime.now(timezone.utc)
         })
@@ -1385,7 +1389,7 @@ async def login(request: Request):
 
     try:
         row = await db.users.find_one({"email": email})
-        if not row or not pwd_context.verify(password, row["password_hash"]):
+        if not row or not verify_password(password, row["password_hash"]):
             return JSONResponse({"error": "Email ou senha incorretos"}, status_code=401)
 
         token = create_token(str(row["_id"]), row["email"], row["name"], row.get("role", "user"))
@@ -2126,7 +2130,7 @@ async def send_message_async(to_phone, message_body):
                     logger.warning(f"WhatsApp nao conectado (status: {status.get('status')})")
                     return {"error": "WhatsApp nao conectado. Escaneie o QR Code nas configuracoes.", "channel": "whatsapp"}
         except Exception as e:
-            logger.error(f"WhatsApp service error: {e}")
+            logger.warning(f"WhatsApp service unavailable: {e}")
             return {"error": f"Servico WhatsApp indisponivel: {str(e)}", "channel": "whatsapp"}
 
     # Fallback: SMS via Twilio

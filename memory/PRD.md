@@ -37,11 +37,12 @@
 ## Modelo de Dados - MongoDB
 Collections: users, buyer_profiles, auction_memories, marketing_guests, conversations
 
-## Estado Atual: MIGRADO PARA MONGODB - PRONTO PARA DEPLOY
+## Estado Atual: PRONTO PARA DEPLOY
 - Migracao PostgreSQL -> MongoDB completa (25/03/2026)
+- Fix bcrypt/passlib: substituido passlib por bcrypt direto (25/03/2026)
+- Polling WhatsApp reduzido para evitar flood de logs em producao
 - 100% dos testes passaram (backend + frontend)
 - 3 usuarios criados
-- Banco MongoDB limpo (dados iniciais)
 - Deployment check: PASS
 
 ## Backlog
