@@ -1,2 +1,3 @@
-2026/03/25-09:25:53.593 1e19 Creating DB /app/whatsapp-service/wwebjs_auth/session/Default/shared_proto_db/metadata since it was missing.
-2026/03/25-09:25:53.605 1e19 Reusing MANIFEST /app/whatsapp-service/wwebjs_auth/session/Default/shared_proto_db/metadata/MANIFEST-000001
+2026/03/25-09:33:29.060 2008 Reusing MANIFEST /app/whatsapp-service/wwebjs_auth/session/Default/shared_proto_db/metadata/MANIFEST-000001
+2026/03/25-09:33:29.061 2008 Recovering log #3
+2026/03/25-09:33:29.061 2008 Reusing old log /app/whatsapp-service/wwebjs_auth/session/Default/shared_proto_db/metadata/000003.log 

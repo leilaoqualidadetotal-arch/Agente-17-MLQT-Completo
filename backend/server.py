@@ -2460,20 +2460,41 @@ async def whatsapp_incoming(request: Request):
         if not from_number or not body or not db_pool:
             return {"status": "ignored"}
 
-        # Try exact match first, then with +55 prefix
+        # Normalize phone: WhatsApp may strip the 9th digit for Brazilian numbers
+        # DB has +5531999394759, WhatsApp sends 553199394759
+        clean_num = from_number.replace("+", "").replace("-", "").replace(" ", "")
+
+        # Build variants: with/without +, with/without extra 9 for BR mobile
+        phone_variants = [clean_num, f"+{clean_num}"]
+        # If BR number (starts with 55), try adding the 9th digit
+        if clean_num.startswith("55") and len(clean_num) == 12:
+            # 55 + 2-digit DDD + 8-digit number -> add 9 after DDD
+            ddd = clean_num[2:4]
+            rest = clean_num[4:]
+            phone_variants.append(f"+55{ddd}9{rest}")
+            phone_variants.append(f"55{ddd}9{rest}")
+        # Also try removing the 9th digit
+        if clean_num.startswith("55") and len(clean_num) == 13:
+            ddd = clean_num[2:4]
+            rest = clean_num[5:]  # skip the 9
+            phone_variants.append(f"+55{ddd}{rest}")
+            phone_variants.append(f"55{ddd}{rest}")
+
+        logger.info(f"Phone variants to search: {phone_variants}")
+
         async with db_pool.acquire() as conn:
-            row = await conn.fetchrow(
-                "SELECT id, name, phone, conversation_history, dossier_data, status FROM marketing_guests WHERE phone = $1",
-                f"+{from_number}"
-            )
-            if not row:
+            row = None
+            for variant in phone_variants:
                 row = await conn.fetchrow(
-                    "SELECT id, name, phone, conversation_history, dossier_data, status FROM marketing_guests WHERE REPLACE(phone, '+', '') = $1",
-                    from_number
+                    "SELECT id, name, phone, conversation_history, dossier_data, status FROM marketing_guests WHERE REPLACE(phone, '+', '') = REPLACE($1, '+', '')",
+                    variant
                 )
+                if row:
+                    logger.info(f"Guest found with variant: {variant} -> {row['name']}")
+                    break
 
             if not row:
-                logger.warning(f"Unknown WhatsApp sender: {from_number}")
+                logger.warning(f"Unknown WhatsApp sender: {from_number} (tried: {phone_variants})")
                 return {"status": "unknown_sender"}
 
             guest_id = str(row["id"])
