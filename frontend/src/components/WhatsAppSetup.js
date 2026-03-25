@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Wifi, WifiOff, QrCode, RefreshCw, Loader2, CheckCircle2, Phone } from 'lucide-react';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || '';
@@ -7,16 +7,28 @@ export function WhatsAppSetup({ onClose }) {
   const [status, setStatus] = useState(null);
   const [qrData, setQrData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [reconnecting, setReconnecting] = useState(false);
+  const pollRef = useRef(null);
 
   const fetchStatus = useCallback(async () => {
     try {
       const resp = await fetch(`${BACKEND_URL}/api/whatsapp/status`);
       const data = await resp.json();
       setStatus(data);
-      if (data.status === 'waiting_qr' || (!data.connected && data.status !== 'connected')) {
-        const qrResp = await fetch(`${BACKEND_URL}/api/whatsapp/qr`);
-        const qrResult = await qrResp.json();
+
+      if (data.connected || data.status === 'connected') {
+        setQrData(null);
+        setReconnecting(false);
+        setLoading(false);
+        return;
+      }
+
+      // Fetch QR if available
+      const qrResp = await fetch(`${BACKEND_URL}/api/whatsapp/qr`);
+      const qrResult = await qrResp.json();
+      if (qrResult.qr) {
         setQrData(qrResult.qr);
+        setReconnecting(false);
       } else {
         setQrData(null);
       }
@@ -26,21 +38,31 @@ export function WhatsAppSetup({ onClose }) {
     setLoading(false);
   }, []);
 
+  // Start polling - faster when reconnecting/waiting for QR
   useEffect(() => {
     fetchStatus();
-    const interval = setInterval(fetchStatus, 8000);
-    return () => clearInterval(interval);
-  }, [fetchStatus]);
+    const interval = reconnecting ? 3000 : 8000;
+    pollRef.current = setInterval(fetchStatus, interval);
+    return () => clearInterval(pollRef.current);
+  }, [fetchStatus, reconnecting]);
 
   const handleReconnect = async () => {
     setLoading(true);
+    setReconnecting(true);
+    setQrData(null);
     try {
       await fetch(`${BACKEND_URL}/api/whatsapp/reconnect`, { method: 'POST' });
-      setTimeout(fetchStatus, 2000);
     } catch { /* silent */ }
+    // Start aggressive polling
+    setTimeout(fetchStatus, 3000);
+    setTimeout(fetchStatus, 6000);
+    setTimeout(fetchStatus, 10000);
+    setTimeout(fetchStatus, 15000);
+    setTimeout(() => setLoading(false), 5000);
   };
 
   const isConnected = status?.connected || status?.status === 'connected';
+  const isInitializing = status?.initializing || reconnecting;
 
   return (
     <div className="modal-overlay" onClick={onClose} data-testid="whatsapp-setup-modal">
@@ -55,10 +77,17 @@ export function WhatsAppSetup({ onClose }) {
           </h3>
         </div>
 
-        {loading && (
+        {loading && !qrData && (
           <div style={{ textAlign: 'center', padding: 30 }}>
             <Loader2 size={28} className="spin" style={{ color: '#c9a84c' }} />
-            <p style={{ color: '#888', fontSize: 13, marginTop: 10 }}>Verificando conexao...</p>
+            <p style={{ color: '#888', fontSize: 13, marginTop: 10 }}>
+              {isInitializing ? 'Iniciando WhatsApp... Pode levar ate 30 segundos.' : 'Verificando conexao...'}
+            </p>
+            {isInitializing && (
+              <p style={{ color: '#666', fontSize: 11, marginTop: 6 }}>
+                Aguarde, o navegador esta sendo preparado para gerar o QR Code.
+              </p>
+            )}
           </div>
         )}
 
@@ -83,7 +112,7 @@ export function WhatsAppSetup({ onClose }) {
           </div>
         )}
 
-        {!loading && !isConnected && qrData && (
+        {qrData && !isConnected && (
           <div data-testid="wa-qr-display">
             <p className="modal-desc" style={{ marginBottom: 12 }}>
               Escaneie o QR Code abaixo com seu WhatsApp:
@@ -98,12 +127,12 @@ export function WhatsAppSetup({ onClose }) {
               <img src={qrData} alt="WhatsApp QR Code" style={{ width: 220, height: 220 }} data-testid="wa-qr-image" />
             </div>
             <p style={{ color: '#666', fontSize: 11, textAlign: 'center' }}>
-              O QR Code atualiza automaticamente. Se expirar, clique em Reconectar.
+              O QR Code atualiza automaticamente a cada 3 segundos. Se expirar, clique em Reconectar.
             </p>
           </div>
         )}
 
-        {!loading && !isConnected && !qrData && (
+        {!loading && !isConnected && !qrData && !isInitializing && (
           <div style={{ textAlign: 'center', padding: 20 }}>
             <WifiOff size={32} style={{ color: '#f44336', marginBottom: 10 }} />
             <p style={{ color: '#aaa', fontSize: 13, marginBottom: 14 }}>WhatsApp desconectado</p>
@@ -113,10 +142,23 @@ export function WhatsAppSetup({ onClose }) {
           </div>
         )}
 
+        {!loading && !isConnected && !qrData && isInitializing && (
+          <div style={{ textAlign: 'center', padding: 20 }}>
+            <Loader2 size={32} className="spin" style={{ color: '#c9a84c', marginBottom: 10 }} />
+            <p style={{ color: '#c9a84c', fontSize: 14, fontWeight: 600, marginBottom: 6 }}>Preparando conexao...</p>
+            <p style={{ color: '#888', fontSize: 12 }}>
+              Iniciando navegador e conectando ao WhatsApp Web.
+            </p>
+            <p style={{ color: '#666', fontSize: 11, marginTop: 8 }}>
+              O QR Code aparecera automaticamente. Aguarde...
+            </p>
+          </div>
+        )}
+
         <div className="modal-actions" style={{ marginTop: 16 }}>
-          {!isConnected && !qrData && !loading && (
+          {!isConnected && !isInitializing && (
             <button className="auth-submit" onClick={handleReconnect} style={{ marginRight: 'auto' }}>
-              <RefreshCw size={14} /> Gerar QR Code
+              <RefreshCw size={14} /> {qrData ? 'Novo QR Code' : 'Gerar QR Code'}
             </button>
           )}
           <button className="modal-cancel" onClick={onClose}>Fechar</button>

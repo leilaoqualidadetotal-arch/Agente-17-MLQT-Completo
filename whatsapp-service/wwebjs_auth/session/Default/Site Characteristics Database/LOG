@@ -1,3 +1,2 @@
-2026/03/25-10:36:37.564 2d18 Reusing MANIFEST /app/whatsapp-service/wwebjs_auth/session/Default/Site Characteristics Database/MANIFEST-000001
-2026/03/25-10:36:37.564 2d18 Recovering log #3
-2026/03/25-10:36:37.564 2d18 Reusing old log /app/whatsapp-service/wwebjs_auth/session/Default/Site Characteristics Database/000003.log 
+2026/03/25-13:19:54.291 53f4 Creating DB /app/whatsapp-service/wwebjs_auth/session/Default/Site Characteristics Database since it was missing.
+2026/03/25-13:19:54.295 53f4 Reusing MANIFEST /app/whatsapp-service/wwebjs_auth/session/Default/Site Characteristics Database/MANIFEST-000001

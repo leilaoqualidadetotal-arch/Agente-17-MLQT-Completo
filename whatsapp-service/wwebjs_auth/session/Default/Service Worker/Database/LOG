@@ -1,3 +1,2 @@
-2026/03/25-10:36:37.563 2d13 Reusing MANIFEST /app/whatsapp-service/wwebjs_auth/session/Default/Service Worker/Database/MANIFEST-000001
-2026/03/25-10:36:37.563 2d13 Recovering log #3
-2026/03/25-10:36:37.564 2d13 Reusing old log /app/whatsapp-service/wwebjs_auth/session/Default/Service Worker/Database/000003.log 
+2026/03/25-13:19:55.127 53e2 Creating DB /app/whatsapp-service/wwebjs_auth/session/Default/Service Worker/Database since it was missing.
+2026/03/25-13:19:55.131 53e2 Reusing MANIFEST /app/whatsapp-service/wwebjs_auth/session/Default/Service Worker/Database/MANIFEST-000001
