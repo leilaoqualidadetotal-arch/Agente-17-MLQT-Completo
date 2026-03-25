@@ -78,15 +78,15 @@ export function GuestView({ guest, onBack, onRefresh }) {
 
   return (
     <div className="dossier-view" data-testid="guest-view">
-      <div className="dossier-header">
-        <button className="dossier-back" onClick={onBack} data-testid="guest-back"><ArrowLeft size={16} /> Voltar</button>
-        <div className="dossier-name-row">
+      <div style={{ marginBottom: 20 }}>
+        <button className="dossier-back" onClick={onBack} data-testid="guest-back" style={{ marginBottom: 12 }}><ArrowLeft size={16} /> Voltar</button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8 }}>
           <h2 className="dossier-name">{guest.name}</h2>
           <span className="status-badge" style={{ background: `${statusColors[guest.status] || '#888'}22`, color: statusColors[guest.status] || '#888' }}>
             {statusLabels[guest.status] || guest.status}
           </span>
         </div>
-        <div className="dossier-meta">
+        <div className="dossier-meta" style={{ marginBottom: 12 }}>
           <span><Phone size={12} /> {guest.phone}</span>
           <span><MessageCircle size={12} /> {conv.length} msgs ({guestMsgs} recebidas)</span>
         </div>

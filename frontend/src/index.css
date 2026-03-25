@@ -758,6 +758,58 @@ body {
   border-color: var(--gold);
 }
 
+.dossier-name-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+}
+
+.dossier-meta {
+  display: flex;
+  gap: 16px;
+  color: var(--text-muted);
+  font-size: 12px;
+  align-items: center;
+}
+
+.dossier-meta span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dossier-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.action-btn {
+  background: rgba(201, 168, 76, 0.1);
+  border: 1px solid var(--border-subtle);
+  color: var(--gold);
+  padding: 6px 14px;
+  font-size: 12px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: 'Inter', sans-serif;
+  transition: all 0.2s;
+  border-radius: 6px;
+}
+
+.action-btn:hover:not(:disabled) {
+  background: rgba(201, 168, 76, 0.2);
+  border-color: var(--gold);
+}
+
+.action-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .dossier-title-area {
   display: flex;
   align-items: center;
