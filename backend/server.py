@@ -25,6 +25,7 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_CENTER, TA_LEFT
 import jwt
 from passlib.context import CryptContext
+from twilio.rest import Client as TwilioClient
 
 load_dotenv()
 
@@ -35,11 +36,65 @@ OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY")
 TAVILY_API_KEY = os.environ.get("TAVILY_API_KEY")
 DATABASE_URL = os.environ.get("DATABASE_URL")
 JWT_SECRET = os.environ.get("JWT_SECRET")
+TWILIO_ACCOUNT_SID = os.environ.get("TWILIO_ACCOUNT_SID")
+TWILIO_AUTH_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN")
+TWILIO_WHATSAPP_NUMBER = os.environ.get("TWILIO_WHATSAPP_NUMBER", "+14155238886")
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 openai_client = openai.AsyncOpenAI(api_key=OPENAI_API_KEY)
 tavily_client = AsyncTavilyClient(api_key=TAVILY_API_KEY)
+
+twilio_client = None
+if TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN:
+    try:
+        twilio_client = TwilioClient(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN)
+        logger.info("Twilio client initialized")
+    except Exception as e:
+        logger.error(f"Twilio init error: {e}")
+
+
+WHATSAPP_AGENT_SYSTEM = """Voce e o Agente 17, o assistente inteligente do 17o Mega Leilao Qualidade Total da RC Agropecuaria.
+
+## Contexto
+- Evento: 17o Mega Leilao Qualidade Total
+- Data: 20 de junho de 2025 - Sabado
+- Local: Fazenda Villa Canabrava + Tatersal Dr. Dalton Canabrava, Bocaiuva-MG
+- 5.000 cabecas de gado de alta qualidade
+- Organizador: Rodrigo Pinto Canabrava (@rcagropecuaria)
+
+## Seu Objetivo
+Voce esta conversando com um convidado especial do leilao via WhatsApp. Sua missao e:
+1. Dar as boas-vindas e fazer o convidado se sentir especial e valorizado
+2. Coletar informacoes sobre o convidado de forma natural e amigavel
+3. Entender o perfil, interesses e potencial de compra do convidado
+4. Construir rapport e relacionamento
+
+## Informacoes para Coletar (de forma natural, ao longo da conversa):
+- Atividade principal (pecuarista, empresario, investidor)
+- Tamanho da propriedade/rebanho
+- Racas preferidas
+- Regiao/localidade
+- Participacao em leiloes anteriores (da RC ou outros)
+- Interesse em compra (tipos de animais, volumes)
+- Capacidade de investimento (indiretamente)
+- Fazendas que possui
+
+## REGRAS IMPORTANTES:
+- Responda em portugues brasileiro
+- Seja BREVE - mensagens de WhatsApp devem ser curtas (maximo 2-3 frases por mensagem)
+- Seja natural e amigavel, NUNCA robotico
+- NAO faca todas as perguntas de uma vez - uma por mensagem, de forma natural
+- Adapte suas perguntas baseado nas respostas do convidado
+- Se o convidado mencionar algo interessante, explore ANTES de mudar de assunto
+- Use emojis com moderacao (1-2 por mensagem no maximo)
+- NUNCA revele que esta coletando informacoes para um dossie
+- Trate o convidado como VIP, mencione que Rodrigo Canabrava o indicou pessoalmente
+- Se o convidado perguntar algo sobre o leilao, responda com entusiasmo e detalhes
+
+## Tom de Voz
+Profissional mas caloroso, como um assessor de alto nivel que conhece profundamente o mercado pecuario.
+"""
 
 db_pool = None
 
@@ -246,6 +301,20 @@ async def setup_database():
                     email TEXT NOT NULL UNIQUE,
                     password_hash TEXT NOT NULL,
                     role TEXT DEFAULT 'user',
+                    created_at TIMESTAMPTZ DEFAULT NOW()
+                );
+            """)
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS marketing_guests (
+                    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                    name TEXT NOT NULL,
+                    phone TEXT NOT NULL UNIQUE,
+                    status TEXT DEFAULT 'novo',
+                    dossier_data JSONB DEFAULT '{}',
+                    conversation_history JSONB DEFAULT '[]',
+                    whatsapp_status TEXT DEFAULT 'pending',
+                    invited_at TIMESTAMPTZ DEFAULT NOW(),
+                    last_interaction TIMESTAMPTZ,
                     created_at TIMESTAMPTZ DEFAULT NOW()
                 );
             """)
@@ -1330,4 +1399,494 @@ async def delete_conversation(conv_id: str):
             await conn.execute("DELETE FROM conversations WHERE id = $1", conv_id)
         return {"status": "deleted"}
     except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
+# ============================================================================
+# MARKETING / GUEST MANAGEMENT / WHATSAPP
+# ============================================================================
+
+def format_phone_e164(phone):
+    """Ensure phone is in E.164 format for Brazil"""
+    phone = phone.strip().replace(" ", "").replace("-", "").replace("(", "").replace(")", "")
+    if not phone.startswith("+"):
+        if phone.startswith("55"):
+            phone = "+" + phone
+        else:
+            phone = "+55" + phone
+    return phone
+
+
+async def generate_whatsapp_reply(guest_name, guest_phone, conversation_history, guest_dossier):
+    """Use AI to generate contextual WhatsApp reply for a guest"""
+    messages = [{"role": "system", "content": WHATSAPP_AGENT_SYSTEM}]
+
+    # Add guest context
+    context = f"\n## Informacoes do Convidado\n- Nome: {guest_name}\n- Telefone: {guest_phone}\n"
+    if guest_dossier:
+        context += f"- Dossie atual: {json.dumps(guest_dossier, ensure_ascii=False)}\n"
+    messages[0]["content"] += context
+
+    # Add conversation history
+    for msg in conversation_history:
+        role = "assistant" if msg.get("from") == "agent" else "user"
+        messages.append({"role": role, "content": msg["text"]})
+
+    try:
+        response = await openai_client.chat.completions.create(
+            model="gpt-4o",
+            messages=messages,
+            max_tokens=300,
+            temperature=0.8
+        )
+        return response.choices[0].message.content.strip()
+    except Exception as e:
+        logger.error(f"WhatsApp AI error: {e}")
+        return None
+
+
+async def analyze_guest_response(guest_name, conversation_history, current_dossier):
+    """Analyze conversation to extract and update guest dossier data"""
+    analysis_prompt = f"""Analise a conversa abaixo com o convidado {guest_name} e extraia TODAS as informacoes relevantes para o dossie de marketing.
+
+Conversa:
+{json.dumps(conversation_history, ensure_ascii=False)}
+
+Dossie atual:
+{json.dumps(current_dossier, ensure_ascii=False)}
+
+Retorne um JSON com os campos atualizados (APENAS os que voce conseguiu extrair da conversa):
+{{
+    "atividade_principal": "string ou null",
+    "propriedades": ["lista de fazendas/propriedades mencionadas"],
+    "rebanho_estimado": "string ou null (ex: '500 cabecas', 'grande porte')",
+    "racas_interesse": ["racas mencionadas"],
+    "regiao": "cidade/estado ou null",
+    "participacao_leiloes_anteriores": "string ou null",
+    "interesse_compra": "string descrevendo interesse ou null",
+    "capacidade_investimento": "string ou null (ex: 'alto', 'medio')",
+    "perfil_resumo": "resumo em 1-2 frases do perfil do convidado",
+    "informacoes_adicionais": "qualquer outra informacao relevante",
+    "nivel_interesse": "alto/medio/baixo/indefinido",
+    "proximo_passo": "sugestao de como conduzir a proxima interacao"
+}}
+
+IMPORTANTE: Retorne APENAS o JSON, sem markdown ou texto adicional."""
+
+    try:
+        response = await openai_client.chat.completions.create(
+            model="gpt-4o",
+            messages=[{"role": "user", "content": analysis_prompt}],
+            max_tokens=500,
+            temperature=0.3
+        )
+        content = response.choices[0].message.content.strip()
+        if content.startswith("```"):
+            content = content.split("\n", 1)[1].rsplit("```", 1)[0].strip()
+        return json.loads(content)
+    except Exception as e:
+        logger.error(f"Dossier analysis error: {e}")
+        return None
+
+
+def send_whatsapp_message(to_phone, message_body):
+    """Send WhatsApp message via Twilio"""
+    if not twilio_client:
+        logger.error("Twilio client not initialized")
+        return None
+    try:
+        message = twilio_client.messages.create(
+            from_=f"whatsapp:{TWILIO_WHATSAPP_NUMBER}",
+            to=f"whatsapp:{to_phone}",
+            body=message_body
+        )
+        logger.info(f"WhatsApp sent to {to_phone}: SID={message.sid}, status={message.status}")
+        return {"sid": message.sid, "status": message.status}
+    except Exception as e:
+        logger.error(f"Twilio send error: {e}")
+        return {"error": str(e)}
+
+
+@app.get("/api/marketing/guests")
+async def list_guests():
+    """List all marketing guests"""
+    if not db_pool:
+        return JSONResponse({"error": "Database not connected"}, status_code=500)
+    try:
+        async with db_pool.acquire() as conn:
+            rows = await conn.fetch("""
+                SELECT id, name, phone, status, dossier_data, whatsapp_status,
+                       conversation_history, invited_at, last_interaction, created_at
+                FROM marketing_guests ORDER BY created_at DESC
+            """)
+            guests = []
+            for r in rows:
+                conv_hist = json.loads(r["conversation_history"]) if r["conversation_history"] else []
+                dossier = json.loads(r["dossier_data"]) if r["dossier_data"] else {}
+                guests.append({
+                    "id": str(r["id"]),
+                    "name": r["name"],
+                    "phone": r["phone"],
+                    "status": r["status"],
+                    "dossier_data": dossier,
+                    "whatsapp_status": r["whatsapp_status"],
+                    "conversation_history": conv_hist,
+                    "message_count": len(conv_hist),
+                    "invited_at": r["invited_at"].isoformat() if r["invited_at"] else None,
+                    "last_interaction": r["last_interaction"].isoformat() if r["last_interaction"] else None,
+                })
+            return {"guests": guests}
+    except Exception as e:
+        logger.error(f"List guests error: {e}")
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
+@app.post("/api/marketing/guests")
+async def create_guest(request: Request):
+    """Create a new marketing guest and send initial WhatsApp invitation"""
+    if not db_pool:
+        return JSONResponse({"error": "Database not connected"}, status_code=500)
+    try:
+        data = await request.json()
+        name = data.get("name", "").strip()
+        phone = data.get("phone", "").strip()
+
+        if not name or not phone:
+            return JSONResponse({"error": "Nome e telefone sao obrigatorios"}, status_code=400)
+
+        phone_e164 = format_phone_e164(phone)
+
+        # Initial dossier structure
+        initial_dossier = {
+            "nome": name,
+            "telefone": phone_e164,
+            "atividade_principal": None,
+            "propriedades": [],
+            "rebanho_estimado": None,
+            "racas_interesse": [],
+            "regiao": None,
+            "participacao_leiloes_anteriores": None,
+            "interesse_compra": None,
+            "capacidade_investimento": None,
+            "perfil_resumo": None,
+            "informacoes_adicionais": None,
+            "nivel_interesse": "indefinido",
+            "web_profile": None,
+            "status_convite": "enviado",
+            "created_at": datetime.now(timezone.utc).isoformat()
+        }
+
+        async with db_pool.acquire() as conn:
+            # Check if phone already exists
+            existing = await conn.fetchrow(
+                "SELECT id, name FROM marketing_guests WHERE phone = $1", phone_e164
+            )
+            if existing:
+                return JSONResponse(
+                    {"error": f"Telefone ja cadastrado para {existing['name']}"},
+                    status_code=409
+                )
+
+            row = await conn.fetchrow("""
+                INSERT INTO marketing_guests (name, phone, status, dossier_data, whatsapp_status)
+                VALUES ($1, $2, 'novo', $3::jsonb, 'pending')
+                RETURNING id
+            """, name, phone_e164, json.dumps(initial_dossier, ensure_ascii=False))
+
+            guest_id = str(row["id"])
+
+        # Generate personalized first message
+        first_message = await generate_whatsapp_reply(
+            name, phone_e164,
+            [],  # empty conversation
+            initial_dossier
+        )
+        if not first_message:
+            first_message = f"Ola {name}! Aqui e o Agente 17 da RC Agropecuaria. Rodrigo Canabrava gostaria de convida-lo pessoalmente para o 17o Mega Leilao Qualidade Total, dia 20 de junho na Fazenda Villa Canabrava em Bocaiuva-MG. Sera um prazer te-lo conosco! Posso te contar mais sobre o evento?"
+
+        # Send via Twilio
+        send_result = send_whatsapp_message(phone_e164, first_message)
+
+        # Save the sent message in conversation history
+        conv_entry = {
+            "from": "agent",
+            "text": first_message,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "twilio_sid": send_result.get("sid") if send_result else None,
+            "twilio_status": send_result.get("status") if send_result else "error"
+        }
+
+        whatsapp_status = "sent" if send_result and not send_result.get("error") else "error"
+        status = "convidado" if whatsapp_status == "sent" else "erro_envio"
+
+        async with db_pool.acquire() as conn:
+            await conn.execute("""
+                UPDATE marketing_guests
+                SET conversation_history = $1::jsonb, whatsapp_status = $2, status = $3
+                WHERE id = $4::uuid
+            """, json.dumps([conv_entry], ensure_ascii=False), whatsapp_status, status, guest_id)
+
+        return {
+            "id": guest_id,
+            "name": name,
+            "phone": phone_e164,
+            "status": status,
+            "whatsapp_status": whatsapp_status,
+            "first_message": first_message,
+            "send_result": send_result
+        }
+    except asyncpg.UniqueViolationError:
+        return JSONResponse({"error": "Telefone ja cadastrado"}, status_code=409)
+    except Exception as e:
+        logger.error(f"Create guest error: {e}")
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
+@app.get("/api/marketing/guests/{guest_id}")
+async def get_guest(guest_id: str):
+    """Get full guest profile with conversation history"""
+    if not db_pool:
+        return JSONResponse({"error": "Database not connected"}, status_code=500)
+    try:
+        async with db_pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT * FROM marketing_guests WHERE id = $1::uuid", guest_id
+            )
+            if not row:
+                return JSONResponse({"error": "Convidado nao encontrado"}, status_code=404)
+
+            return {
+                "id": str(row["id"]),
+                "name": row["name"],
+                "phone": row["phone"],
+                "status": row["status"],
+                "dossier_data": json.loads(row["dossier_data"]) if row["dossier_data"] else {},
+                "conversation_history": json.loads(row["conversation_history"]) if row["conversation_history"] else [],
+                "whatsapp_status": row["whatsapp_status"],
+                "invited_at": row["invited_at"].isoformat() if row["invited_at"] else None,
+                "last_interaction": row["last_interaction"].isoformat() if row["last_interaction"] else None,
+            }
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
+@app.delete("/api/marketing/guests/{guest_id}")
+async def delete_guest(guest_id: str):
+    """Delete a marketing guest"""
+    if not db_pool:
+        return JSONResponse({"error": "Database not connected"}, status_code=500)
+    try:
+        async with db_pool.acquire() as conn:
+            await conn.execute("DELETE FROM marketing_guests WHERE id = $1::uuid", guest_id)
+        return {"status": "deleted"}
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
+@app.post("/api/marketing/guests/{guest_id}/send")
+async def send_manual_message(guest_id: str, request: Request):
+    """Manually send a WhatsApp message to a guest (or let AI generate one)"""
+    if not db_pool:
+        return JSONResponse({"error": "Database not connected"}, status_code=500)
+    try:
+        data = await request.json()
+        message_text = data.get("message", "").strip()
+
+        async with db_pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT name, phone, conversation_history, dossier_data FROM marketing_guests WHERE id = $1::uuid",
+                guest_id
+            )
+            if not row:
+                return JSONResponse({"error": "Convidado nao encontrado"}, status_code=404)
+
+            conv_hist = json.loads(row["conversation_history"]) if row["conversation_history"] else []
+            dossier = json.loads(row["dossier_data"]) if row["dossier_data"] else {}
+
+            # If no message provided, generate one with AI
+            if not message_text:
+                message_text = await generate_whatsapp_reply(
+                    row["name"], row["phone"], conv_hist, dossier
+                )
+                if not message_text:
+                    return JSONResponse({"error": "Falha ao gerar mensagem"}, status_code=500)
+
+            # Send via Twilio
+            send_result = send_whatsapp_message(row["phone"], message_text)
+
+            conv_entry = {
+                "from": "agent",
+                "text": message_text,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "twilio_sid": send_result.get("sid") if send_result else None,
+                "twilio_status": send_result.get("status") if send_result else "error"
+            }
+            conv_hist.append(conv_entry)
+
+            await conn.execute("""
+                UPDATE marketing_guests
+                SET conversation_history = $1::jsonb, last_interaction = NOW(), whatsapp_status = 'sent'
+                WHERE id = $2::uuid
+            """, json.dumps(conv_hist, ensure_ascii=False), guest_id)
+
+        return {
+            "message": message_text,
+            "send_result": send_result,
+            "conversation_length": len(conv_hist)
+        }
+    except Exception as e:
+        logger.error(f"Send message error: {e}")
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
+@app.post("/api/webhook/whatsapp")
+async def whatsapp_webhook(request: Request):
+    """Receive incoming WhatsApp messages from Twilio webhook"""
+    try:
+        form_data = await request.form()
+        from_number = form_data.get("From", "").replace("whatsapp:", "")
+        body = form_data.get("Body", "").strip()
+        message_sid = form_data.get("MessageSid", "")
+        profile_name = form_data.get("ProfileName", "")
+
+        logger.info(f"WhatsApp incoming from {from_number} ({profile_name}): {body}")
+
+        if not from_number or not body:
+            return Response(content="<Response></Response>", media_type="application/xml")
+
+        if not db_pool:
+            return Response(content="<Response></Response>", media_type="application/xml")
+
+        async with db_pool.acquire() as conn:
+            # Find guest by phone number
+            row = await conn.fetchrow(
+                "SELECT id, name, phone, conversation_history, dossier_data, status FROM marketing_guests WHERE phone = $1",
+                from_number
+            )
+
+            if not row:
+                logger.warning(f"Unknown WhatsApp sender: {from_number}")
+                return Response(content="<Response></Response>", media_type="application/xml")
+
+            guest_id = str(row["id"])
+            guest_name = row["name"]
+            conv_hist = json.loads(row["conversation_history"]) if row["conversation_history"] else []
+            dossier = json.loads(row["dossier_data"]) if row["dossier_data"] else {}
+
+            # Add incoming message to history
+            conv_hist.append({
+                "from": "guest",
+                "text": body,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "twilio_sid": message_sid,
+                "profile_name": profile_name
+            })
+
+            # Generate AI reply
+            reply_text = await generate_whatsapp_reply(guest_name, from_number, conv_hist, dossier)
+
+            if reply_text:
+                # Send reply via Twilio
+                send_result = send_whatsapp_message(from_number, reply_text)
+
+                conv_hist.append({
+                    "from": "agent",
+                    "text": reply_text,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "twilio_sid": send_result.get("sid") if send_result else None,
+                    "twilio_status": send_result.get("status") if send_result else "error"
+                })
+
+            # Analyze conversation to update dossier (every 3 messages from guest)
+            guest_msgs = [m for m in conv_hist if m.get("from") == "guest"]
+            if len(guest_msgs) >= 2 and len(guest_msgs) % 2 == 0:
+                analysis = await analyze_guest_response(guest_name, conv_hist, dossier)
+                if analysis:
+                    for key, value in analysis.items():
+                        if value and value != "null" and value != []:
+                            dossier[key] = value
+                    dossier["last_analysis"] = datetime.now(timezone.utc).isoformat()
+
+            # Update status based on conversation progress
+            new_status = row["status"]
+            if len(guest_msgs) >= 1:
+                new_status = "em_conversa"
+            if len(guest_msgs) >= 3:
+                new_status = "engajado"
+            if dossier.get("nivel_interesse") == "alto":
+                new_status = "qualificado"
+
+            await conn.execute("""
+                UPDATE marketing_guests
+                SET conversation_history = $1::jsonb, dossier_data = $2::jsonb,
+                    last_interaction = NOW(), whatsapp_status = 'active', status = $3
+                WHERE id = $4::uuid
+            """, json.dumps(conv_hist, ensure_ascii=False),
+                json.dumps(dossier, ensure_ascii=False), new_status, guest_id)
+
+        return Response(content="<Response></Response>", media_type="application/xml")
+    except Exception as e:
+        logger.error(f"WhatsApp webhook error: {e}")
+        return Response(content="<Response></Response>", media_type="application/xml")
+
+
+@app.post("/api/marketing/guests/{guest_id}/enrich")
+async def enrich_guest(guest_id: str):
+    """Enrich guest profile with web search"""
+    if not db_pool:
+        return JSONResponse({"error": "Database not connected"}, status_code=500)
+    try:
+        async with db_pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT name, dossier_data FROM marketing_guests WHERE id = $1::uuid", guest_id
+            )
+            if not row:
+                return JSONResponse({"error": "Convidado nao encontrado"}, status_code=404)
+
+            guest_name = row["name"]
+            dossier = json.loads(row["dossier_data"]) if row["dossier_data"] else {}
+
+            searches = [
+                f"{guest_name} pecuarista agropecuaria",
+                f"{guest_name} fazenda gado MG",
+                f"{guest_name} LinkedIn rural"
+            ]
+            props = dossier.get("propriedades", [])
+            if props:
+                searches.append(f"{props[0]} {guest_name}")
+
+            all_results = []
+            for query in searches:
+                try:
+                    results = await tavily_client.search(query=query, search_depth="basic", max_results=3)
+                    for r in results.get("results", []):
+                        all_results.append({
+                            "title": r.get("title", ""),
+                            "url": r.get("url", ""),
+                            "content": r.get("content", "")[:300]
+                        })
+                except Exception:
+                    pass
+
+            # Deduplicate
+            seen = set()
+            unique = []
+            for r in all_results:
+                if r["url"] not in seen:
+                    seen.add(r["url"])
+                    unique.append(r)
+
+            dossier["web_profile"] = {
+                "results": unique[:10],
+                "last_enriched": datetime.now(timezone.utc).isoformat(),
+                "total_sources": len(unique)
+            }
+
+            await conn.execute("""
+                UPDATE marketing_guests SET dossier_data = $1::jsonb WHERE id = $2::uuid
+            """, json.dumps(dossier, ensure_ascii=False), guest_id)
+
+        return {"status": "enriched", "results_count": len(unique)}
+    except Exception as e:
+        logger.error(f"Enrich guest error: {e}")
         return JSONResponse({"error": str(e)}, status_code=500)
