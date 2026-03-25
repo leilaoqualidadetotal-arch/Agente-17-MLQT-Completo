@@ -1,17 +1,30 @@
 import os
+import io
 import json
 import logging
+import tempfile
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse, JSONResponse
+from fastapi.responses import StreamingResponse, JSONResponse, Response
 from dotenv import load_dotenv
 
 import openai
 from tavily import AsyncTavilyClient
 import asyncpg
+import pdfplumber
+import openpyxl
+from docx import Document as DocxDocument
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.units import mm
+from reportlab.lib.colors import HexColor
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.enums import TA_CENTER, TA_LEFT
+import jwt
+from passlib.context import CryptContext
 
 load_dotenv()
 
@@ -21,6 +34,9 @@ logger = logging.getLogger(__name__)
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY")
 TAVILY_API_KEY = os.environ.get("TAVILY_API_KEY")
 DATABASE_URL = os.environ.get("DATABASE_URL")
+JWT_SECRET = os.environ.get("JWT_SECRET")
+
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 openai_client = openai.AsyncOpenAI(api_key=OPENAI_API_KEY)
 tavily_client = AsyncTavilyClient(api_key=TAVILY_API_KEY)
@@ -49,6 +65,7 @@ Voce tem acesso a ferramentas poderosas:
 3. **generateBuyerDossier** - Gerar dossie completo de marketing sobre um comprador
 4. **saveMemory** - Salvar informacoes importantes para memoria de longo prazo
 5. **recallMemory** - Recuperar informacoes de memorias anteriores
+6. **updateBuyerDossier** - Atualizar o dossie de um comprador com novas informacoes
 
 ## Instrucoes
 - Responda SEMPRE em Portugues do Brasil
@@ -58,6 +75,8 @@ Voce tem acesso a ferramentas poderosas:
 - Para perguntas sobre mercado atual, use getMarketTrends
 - Quando mencionarem um nome de comprador/pecuarista, considere gerar um dossie com generateBuyerDossier
 - Salve informacoes importantes sobre compradores e interacoes com saveMemory
+- Quando o usuario fornecer novas informacoes sobre um comprador (via arquivo ou conversa), use updateBuyerDossier para atualizar o dossie dele
+- Quando receber um arquivo com dados, analise o conteudo, salve na memoria, e atualize os dossies dos compradores mencionados
 - Seja profissional mas caloroso, como um consultor premium
 - Formate respostas com markdown quando apropriado (negrito, listas, tabelas)
 - Quando apresentar dados de mercado, organize em tabelas
@@ -136,6 +155,22 @@ TOOLS = [
                 "required": ["query"]
             }
         }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "updateBuyerDossier",
+            "description": "Atualiza o dossie de um comprador existente com novas informacoes. Use quando o usuario fornecer dados novos sobre um comprador (via arquivo, conversa, etc). Adiciona notas e atualiza secoes do dossie.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "buyerName": {"type": "string", "description": "Nome completo do comprador a ser atualizado"},
+                    "newInfo": {"type": "string", "description": "Novas informacoes a serem adicionadas ao dossie"},
+                    "section": {"type": "string", "description": "Secao a atualizar: notes, identification, potential_analysis, event_engagement"}
+                },
+                "required": ["buyerName", "newInfo"]
+            }
+        }
     }
 ]
 
@@ -175,6 +210,16 @@ async def setup_database():
                     messages JSONB NOT NULL DEFAULT '[]',
                     created_at TIMESTAMPTZ DEFAULT NOW(),
                     updated_at TIMESTAMPTZ DEFAULT NOW()
+                );
+            """)
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS users (
+                    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                    name TEXT NOT NULL,
+                    email TEXT NOT NULL UNIQUE,
+                    password_hash TEXT NOT NULL,
+                    role TEXT DEFAULT 'user',
+                    created_at TIMESTAMPTZ DEFAULT NOW()
                 );
             """)
         logger.info("Database setup completed successfully")
@@ -345,6 +390,42 @@ async def tool_recall_memory(query):
         return json.dumps({"status": "error", "message": str(e), "results": []})
 
 
+async def tool_update_buyer_dossier(buyer_name, new_info, section="notes"):
+    """Update an existing buyer's dossier with new information"""
+    if not db_pool:
+        return json.dumps({"status": "error", "message": "Database nao disponivel"})
+    try:
+        async with db_pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT id, dossier_data FROM buyer_profiles WHERE LOWER(full_name) LIKE $1",
+                f"%{buyer_name.lower()}%"
+            )
+            if not row:
+                return json.dumps({"status": "not_found", "message": f"Comprador '{buyer_name}' nao encontrado no banco"})
+
+            dossier = json.loads(row["dossier_data"]) if row["dossier_data"] else {}
+
+            if section == "notes" or section not in dossier:
+                notes = dossier.get("notes", [])
+                notes.append(f"[{datetime.now(timezone.utc).strftime('%d/%m/%Y')}] {new_info}")
+                dossier["notes"] = notes
+            else:
+                existing = dossier.get(section, {})
+                if isinstance(existing, dict):
+                    existing["updated_info"] = existing.get("updated_info", [])
+                    existing["updated_info"].append(f"[{datetime.now(timezone.utc).strftime('%d/%m/%Y')}] {new_info}")
+                    dossier[section] = existing
+
+            await conn.execute(
+                "UPDATE buyer_profiles SET dossier_data = $1::jsonb, last_search = NOW() WHERE id = $2",
+                json.dumps(dossier), str(row["id"])
+            )
+        return json.dumps({"status": "updated", "buyer": buyer_name, "section": section, "info_added": new_info[:100]}, ensure_ascii=False)
+    except Exception as e:
+        logger.error(f"Update buyer dossier error: {e}")
+        return json.dumps({"status": "error", "message": str(e)})
+
+
 async def execute_tool(tool_name, args):
     if tool_name == "searchWeb":
         return await tool_search_web(args["query"])
@@ -356,6 +437,8 @@ async def execute_tool(tool_name, args):
         return await tool_save_memory(args["content"], args.get("category", "general"))
     elif tool_name == "recallMemory":
         return await tool_recall_memory(args["query"])
+    elif tool_name == "updateBuyerDossier":
+        return await tool_update_buyer_dossier(args["buyerName"], args["newInfo"], args.get("section", "notes"))
     else:
         return json.dumps({"error": f"Ferramenta desconhecida: {tool_name}"})
 
@@ -382,6 +465,332 @@ app.add_middleware(
 @app.get("/api/health")
 async def health():
     return {"status": "ok", "agent": "Agente 17 MLQT", "db_connected": db_pool is not None}
+
+
+def create_token(user_id, email, name, role):
+    payload = {
+        "user_id": user_id,
+        "email": email,
+        "name": name,
+        "role": role,
+        "exp": datetime.now(timezone.utc).timestamp() + (7 * 24 * 3600)
+    }
+    return jwt.encode(payload, JWT_SECRET, algorithm="HS256")
+
+
+def verify_token(token):
+    try:
+        return jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+    except jwt.ExpiredSignatureError:
+        return None
+    except jwt.InvalidTokenError:
+        return None
+
+
+async def get_current_user(request: Request):
+    auth = request.headers.get("Authorization", "")
+    if not auth.startswith("Bearer "):
+        return None
+    return verify_token(auth[7:])
+
+
+@app.post("/api/auth/register")
+async def register(request: Request):
+    if not db_pool:
+        return JSONResponse({"error": "Database not connected"}, status_code=500)
+    data = await request.json()
+    name = data.get("name", "").strip()
+    email = data.get("email", "").strip().lower()
+    password = data.get("password", "")
+
+    if not name or not email or len(password) < 4:
+        return JSONResponse({"error": "Nome, email e senha (min 4 chars) obrigatorios"}, status_code=400)
+
+    try:
+        async with db_pool.acquire() as conn:
+            existing = await conn.fetchrow("SELECT id FROM users WHERE email = $1", email)
+            if existing:
+                return JSONResponse({"error": "Email ja cadastrado"}, status_code=409)
+
+            password_hash = pwd_context.hash(password)
+            row = await conn.fetchrow(
+                "INSERT INTO users (name, email, password_hash) VALUES ($1, $2, $3) RETURNING id, role",
+                name, email, password_hash
+            )
+            token = create_token(str(row["id"]), email, name, row["role"])
+            return {"token": token, "user": {"id": str(row["id"]), "name": name, "email": email, "role": row["role"]}}
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
+@app.post("/api/auth/login")
+async def login(request: Request):
+    if not db_pool:
+        return JSONResponse({"error": "Database not connected"}, status_code=500)
+    data = await request.json()
+    email = data.get("email", "").strip().lower()
+    password = data.get("password", "")
+
+    try:
+        async with db_pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT id, name, email, password_hash, role FROM users WHERE email = $1", email
+            )
+            if not row or not pwd_context.verify(password, row["password_hash"]):
+                return JSONResponse({"error": "Email ou senha incorretos"}, status_code=401)
+
+            token = create_token(str(row["id"]), row["email"], row["name"], row["role"])
+            return {"token": token, "user": {"id": str(row["id"]), "name": row["name"], "email": row["email"], "role": row["role"]}}
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
+@app.get("/api/auth/me")
+async def get_me(request: Request):
+    user = await get_current_user(request)
+    if not user:
+        return JSONResponse({"error": "Nao autenticado"}, status_code=401)
+    return {"user": {"user_id": user["user_id"], "email": user["email"], "name": user["name"], "role": user["role"]}}
+
+
+def extract_text_from_pdf(file_bytes):
+    text_parts = []
+    with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
+        for page in pdf.pages:
+            t = page.extract_text()
+            if t:
+                text_parts.append(t)
+            tables = page.extract_tables()
+            for table in tables:
+                for row in table:
+                    text_parts.append(" | ".join([str(c or "") for c in row]))
+    return "\n".join(text_parts)
+
+
+def extract_text_from_xlsx(file_bytes):
+    wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
+    text_parts = []
+    for sheet in wb.sheetnames:
+        ws = wb[sheet]
+        text_parts.append(f"--- Planilha: {sheet} ---")
+        for row in ws.iter_rows(values_only=True):
+            vals = [str(c) if c is not None else "" for c in row]
+            if any(v.strip() for v in vals):
+                text_parts.append(" | ".join(vals))
+    return "\n".join(text_parts)
+
+
+def extract_text_from_docx(file_bytes):
+    doc = DocxDocument(io.BytesIO(file_bytes))
+    text_parts = []
+    for para in doc.paragraphs:
+        if para.text.strip():
+            text_parts.append(para.text)
+    for table in doc.tables:
+        for row in table.rows:
+            vals = [cell.text.strip() for cell in row.cells]
+            text_parts.append(" | ".join(vals))
+    return "\n".join(text_parts)
+
+
+@app.post("/api/upload")
+async def upload_file(file: UploadFile = File(...)):
+    """Extract text from uploaded files (PDF, XLSX, DOCX, TXT, CSV)"""
+    try:
+        content = await file.read()
+        filename = file.filename.lower()
+
+        if filename.endswith('.pdf'):
+            text = extract_text_from_pdf(content)
+        elif filename.endswith('.xlsx') or filename.endswith('.xls'):
+            text = extract_text_from_xlsx(content)
+        elif filename.endswith('.docx'):
+            text = extract_text_from_docx(content)
+        elif filename.endswith('.txt') or filename.endswith('.csv') or filename.endswith('.md'):
+            text = content.decode('utf-8', errors='replace')
+        else:
+            return JSONResponse({"error": f"Formato nao suportado: {file.filename}. Use PDF, XLSX, DOCX, TXT ou CSV."}, status_code=400)
+
+        if len(text) > 50000:
+            text = text[:50000] + "\n\n[... conteudo truncado por limite de tamanho ...]"
+
+        return {
+            "filename": file.filename,
+            "text": text,
+            "chars": len(text),
+            "status": "extracted"
+        }
+    except Exception as e:
+        logger.error(f"Upload error: {e}")
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
+def generate_dossier_pdf(profile_data):
+    """Generate a PDF dossier for a buyer"""
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=15*mm, bottomMargin=15*mm, leftMargin=15*mm, rightMargin=15*mm)
+
+    styles = getSampleStyleSheet()
+    dark_green = HexColor('#0d2210')
+    gold = HexColor('#c9a84c')
+    text_color = HexColor('#333333')
+
+    title_style = ParagraphStyle('DossierTitle', parent=styles['Title'], fontSize=22, textColor=dark_green, fontName='Helvetica-Bold', spaceAfter=4*mm, alignment=TA_CENTER)
+    subtitle_style = ParagraphStyle('DossierSubtitle', parent=styles['Normal'], fontSize=10, textColor=gold, fontName='Helvetica-Oblique', spaceAfter=6*mm, alignment=TA_CENTER)
+    section_style = ParagraphStyle('SectionTitle', parent=styles['Heading2'], fontSize=13, textColor=dark_green, fontName='Helvetica-Bold', spaceBefore=6*mm, spaceAfter=3*mm, borderWidth=0)
+    body_style = ParagraphStyle('DossierBody', parent=styles['Normal'], fontSize=10, textColor=text_color, fontName='Helvetica', leading=14, spaceAfter=2*mm)
+    label_style = ParagraphStyle('Label', parent=styles['Normal'], fontSize=9, textColor=HexColor('#666666'), fontName='Helvetica-Bold')
+
+    name = profile_data.get("full_name", "Comprador")
+    d = profile_data.get("dossier_data", {})
+    id_data = d.get("identification", {})
+    ph = d.get("purchase_history", {})
+    pa = d.get("potential_analysis", {})
+    ee = d.get("event_engagement", {})
+    wp = d.get("web_profile")
+    notes = d.get("notes", [])
+
+    elements = []
+
+    # Header
+    elements.append(Paragraph("DOSSIE DE COMPRADOR", subtitle_style))
+    elements.append(Paragraph(name, title_style))
+    elements.append(Paragraph(f"RC Agropecuaria — Agente 17 MLQT | {datetime.now().strftime('%d/%m/%Y')}", subtitle_style))
+    elements.append(Spacer(1, 4*mm))
+
+    # Identification
+    elements.append(Paragraph("IDENTIFICACAO", section_style))
+    if id_data.get("role"):
+        elements.append(Paragraph(f"<b>Funcao:</b> {id_data['role']}", body_style))
+    if id_data.get("location"):
+        elements.append(Paragraph(f"<b>Localizacao:</b> {id_data['location']}", body_style))
+    if id_data.get("companies"):
+        elements.append(Paragraph(f"<b>Empresas:</b> {', '.join(id_data['companies'])}", body_style))
+    if id_data.get("farms"):
+        elements.append(Paragraph(f"<b>Fazendas:</b> {', '.join(id_data['farms'])}", body_style))
+
+    # Purchase History
+    if ph:
+        elements.append(Paragraph("HISTORICO DE COMPRAS", section_style))
+        elements.append(Paragraph(f"<b>Evento:</b> {ph.get('event', '16o Leilao Qualidade Total')}", body_style))
+
+        total = ph.get('total_invested', 0)
+        elements.append(Paragraph(f"<b>Total Investido:</b> R$ {total:,.0f}", body_style))
+        elements.append(Paragraph(f"<b>Lotes:</b> {ph.get('total_lots', 0)} | <b>Animais:</b> {ph.get('total_animals', 0)}", body_style))
+
+        if ph.get("preferred_breeds"):
+            elements.append(Paragraph(f"<b>Racas Preferidas:</b> {', '.join(ph['preferred_breeds'])}", body_style))
+        if ph.get("preferred_type"):
+            elements.append(Paragraph(f"<b>Tipo:</b> {ph['preferred_type']}", body_style))
+
+        lots = ph.get("lots", [])
+        if lots:
+            elements.append(Spacer(1, 2*mm))
+            table_data = [["Lote", "Qtd", "Raca", "Peso", "Parcela", "Total"]]
+            for lot in lots:
+                table_data.append([
+                    str(lot.get("lot", "")),
+                    str(lot.get("qty", "")),
+                    lot.get("breed", ""),
+                    f"{lot.get('weight_kg', 0)}kg" if lot.get('weight_kg', 0) > 0 else "-",
+                    f"R$ {lot.get('price_installment', 0):,.0f}",
+                    f"R$ {lot.get('total', 0):,.0f}"
+                ])
+
+            t = Table(table_data, colWidths=[30, 30, 70, 40, 55, 60])
+            t.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), dark_green),
+                ('TEXTCOLOR', (0, 0), (-1, 0), HexColor('#ffffff')),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, -1), 8),
+                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('GRID', (0, 0), (-1, -1), 0.5, HexColor('#cccccc')),
+                ('ROWBACKGROUNDS', (0, 1), (-1, -1), [HexColor('#f8f8f8'), HexColor('#ffffff')]),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('TOPPADDING', (0, 0), (-1, -1), 3),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+            ]))
+            elements.append(t)
+
+    # Potential Analysis
+    if pa:
+        elements.append(Paragraph("ANALISE DE POTENCIAL", section_style))
+        if pa.get("buyer_type"):
+            elements.append(Paragraph(f"<b>Tipo:</b> {pa['buyer_type']}", body_style))
+        if pa.get("growth_trend"):
+            elements.append(Paragraph(f"<b>Tendencia:</b> {pa['growth_trend']}", body_style))
+        if pa.get("capacity"):
+            elements.append(Paragraph(f"<b>Capacidade:</b> {pa['capacity']}", body_style))
+        if pa.get("avg_price_per_animal"):
+            elements.append(Paragraph(f"<b>Preco Medio/Animal:</b> R$ {pa['avg_price_per_animal']:,.0f}", body_style))
+        if pa.get("notes"):
+            elements.append(Paragraph(f"<i>{pa['notes']}</i>", body_style))
+
+    # Event Engagement
+    if ee:
+        elements.append(Paragraph("ENVOLVIMENTO COM EVENTO", section_style))
+        if ee.get("editions"):
+            elements.append(Paragraph(f"<b>Edicoes:</b> {', '.join(ee['editions'])}", body_style))
+        if ee.get("awards"):
+            for aw in ee["awards"]:
+                elements.append(Paragraph(f"<b>Premio:</b> {aw}", body_style))
+        if ee.get("loyalty"):
+            elements.append(Paragraph(f"<b>Fidelidade:</b> {ee['loyalty']}", body_style))
+
+    # Web Profile
+    if wp and wp.get("web_results"):
+        elements.append(Paragraph("PRESENCA DIGITAL", section_style))
+        for wr in wp["web_results"][:8]:
+            elements.append(Paragraph(f"<b>{wr.get('title', '')}</b>", body_style))
+            elements.append(Paragraph(f"{wr.get('content', '')[:200]}", body_style))
+
+    # Notes
+    if notes:
+        elements.append(Paragraph("OBSERVACOES", section_style))
+        for n in notes:
+            elements.append(Paragraph(f"- {n}", body_style))
+
+    # Footer
+    elements.append(Spacer(1, 10*mm))
+    footer_style = ParagraphStyle('Footer', parent=styles['Normal'], fontSize=8, textColor=HexColor('#999999'), alignment=TA_CENTER)
+    elements.append(Paragraph(f"Documento gerado pelo Agente 17 MLQT — RC Agropecuaria — {datetime.now().strftime('%d/%m/%Y %H:%M')}", footer_style))
+
+    doc.build(elements)
+    buf.seek(0)
+    return buf
+
+
+@app.get("/api/profiles/{profile_id}/pdf")
+async def download_profile_pdf(profile_id: str):
+    """Generate and download a PDF dossier for a buyer"""
+    if not db_pool:
+        return JSONResponse({"error": "Database not connected"}, status_code=500)
+    try:
+        async with db_pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT id, full_name, dossier_data, last_search, social_handles FROM buyer_profiles WHERE id = $1",
+                profile_id
+            )
+            if not row:
+                return JSONResponse({"error": "Comprador nao encontrado"}, status_code=404)
+
+            profile = {
+                "full_name": row["full_name"],
+                "dossier_data": json.loads(row["dossier_data"]) if row["dossier_data"] else {}
+            }
+
+        pdf_buf = generate_dossier_pdf(profile)
+        safe_name = row["full_name"].replace(" ", "_").replace(".", "")
+        filename = f"Dossie_{safe_name}_{datetime.now().strftime('%Y%m%d')}.pdf"
+
+        return Response(
+            content=pdf_buf.read(),
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'}
+        )
+    except Exception as e:
+        logger.error(f"PDF generation error: {e}")
+        return JSONResponse({"error": str(e)}, status_code=500)
 
 
 @app.post("/api/chat")

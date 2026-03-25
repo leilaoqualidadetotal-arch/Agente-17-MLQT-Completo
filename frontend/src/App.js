@@ -1,13 +1,14 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Search, TrendingUp, FileText, Brain, Send, RefreshCw, Loader2, MessageSquare, Users, ChevronLeft, ChevronRight, Trash2, Clock, ArrowLeft, Globe, MapPin, Building2, ShoppingCart, Target, Award, StickyNote } from 'lucide-react';
+import { Search, TrendingUp, FileText, Brain, Send, RefreshCw, Loader2, MessageSquare, Users, ChevronLeft, ChevronRight, Trash2, Clock, ArrowLeft, Globe, MapPin, ShoppingCart, Target, Award, StickyNote, Paperclip, Download, Upload } from 'lucide-react';
 import './App.css';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || '';
 
 const TOOL_INFO = {
   searchWeb: { label: 'Pesquisando na web', Icon: Search },
+  updateBuyerDossier: { label: 'Atualizando dossie', Icon: FileText },
   getMarketTrends: { label: 'Analisando mercado', Icon: TrendingUp },
   generateBuyerDossier: { label: 'Gerando dossie de comprador', Icon: FileText },
   saveMemory: { label: 'Salvando na memoria', Icon: Brain },
@@ -27,6 +28,7 @@ function useStreamChat() {
   const [input, setInput] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
   const [conversationId, setConversationId] = useState(null);
+  const [uploadingFile, setUploadingFile] = useState(false);
   const abortRef = useRef(null);
   const saveTimeoutRef = useRef(null);
 
@@ -122,7 +124,34 @@ function useStreamChat() {
     } catch (e) { /* silent */ }
   }, []);
 
-  return { messages, input, setInput, sendMessage, isStreaming, resetChat, conversationId, loadConversation };
+  const uploadFile = useCallback(async (file) => {
+    setUploadingFile(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await fetch(`${BACKEND_URL}/api/upload`, { method: 'POST', body: formData });
+      const data = await res.json();
+
+      if (data.error) {
+        setMessages(prev => [...prev, { role: 'assistant', content: `Erro ao processar arquivo: ${data.error}`, error: true, id: Date.now() }]);
+        return;
+      }
+
+      const fileContext = `[Arquivo enviado: ${data.filename} (${data.chars} caracteres)]\n\nConteudo extraido:\n${data.text}`;
+      const truncatedDisplay = data.text.length > 300 ? data.text.slice(0, 300) + '...' : data.text;
+      const userMsg = { role: 'user', content: `Analise este arquivo que enviei: **${file.name}**\n\n\`\`\`\n${truncatedDisplay}\n\`\`\``, id: Date.now() };
+      setMessages(prev => [...prev, userMsg]);
+
+      // Send full extracted text to chat
+      await sendMessage(`Eu acabei de enviar o arquivo "${file.name}". Aqui esta o conteudo completo extraido do arquivo. Analise todas as informacoes, salve dados relevantes na memoria e atualize os dossies dos compradores mencionados:\n\n${fileContext}`);
+    } catch (e) {
+      setMessages(prev => [...prev, { role: 'assistant', content: 'Erro ao fazer upload do arquivo.', error: true, id: Date.now() }]);
+    } finally {
+      setUploadingFile(false);
+    }
+  }, [sendMessage]);
+
+  return { messages, input, setInput, sendMessage, isStreaming, resetChat, conversationId, loadConversation, uploadFile, uploadingFile };
 }
 
 /* ===== TOOL STATUS ===== */
@@ -171,6 +200,7 @@ function MessageBubble({ message }) {
 /* ===== DOSSIER VIEW ===== */
 function DossierView({ profile, onBack, onEnrich }) {
   const [enriching, setEnriching] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const d = profile.dossier_data || {};
   const id = d.identification || {};
   const ph = d.purchase_history || {};
@@ -183,6 +213,23 @@ function DossierView({ profile, onBack, onEnrich }) {
     setEnriching(true);
     await onEnrich(profile.id);
     setEnriching(false);
+  };
+
+  const handleDownloadPdf = async () => {
+    setDownloading(true);
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/profiles/${profile.id}/pdf`);
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Dossie_${profile.full_name.replace(/ /g, '_')}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (e) { /* silent */ }
+    setDownloading(false);
   };
 
   const formatCurrency = (v) => `R$ ${(v || 0).toLocaleString('pt-BR')}`;
@@ -210,6 +257,15 @@ function DossierView({ profile, onBack, onEnrich }) {
         >
           {enriching ? <Loader2 size={14} className="spin" /> : <Globe size={14} />}
           {enriching ? 'Pesquisando...' : 'Enriquecer com Web'}
+        </button>
+        <button
+          className="enrich-btn pdf-btn"
+          onClick={handleDownloadPdf}
+          disabled={downloading}
+          data-testid="download-pdf-btn"
+        >
+          {downloading ? <Loader2 size={14} className="spin" /> : <Download size={14} />}
+          {downloading ? 'Gerando...' : 'Exportar PDF'}
         </button>
       </div>
 
@@ -417,15 +473,81 @@ function Sidebar({ activeTab, setActiveTab, conversations, profiles, onSelectCon
   );
 }
 
+/* ===== AUTH SCREEN ===== */
+function AuthScreen({ onAuth }) {
+  const [mode, setMode] = useState('login');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+
+    const endpoint = mode === 'login' ? '/api/auth/login' : '/api/auth/register';
+    const payload = mode === 'login' ? { email, password } : { name, email, password };
+
+    try {
+      const res = await fetch(`${BACKEND_URL}${endpoint}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (data.error) { setError(data.error); }
+      else if (data.token) {
+        localStorage.setItem('agente17_token', data.token);
+        localStorage.setItem('agente17_user', JSON.stringify(data.user));
+        onAuth(data.user, data.token);
+      }
+    } catch (e) { setError('Erro de conexao'); }
+    setLoading(false);
+  };
+
+  return (
+    <div className="auth-screen" data-testid="auth-screen">
+      <div className="auth-card">
+        <div className="auth-header">
+          <div className="auth-brand">RC Agropecuaria</div>
+          <div className="auth-title">17o Mega Leilao</div>
+          <div className="auth-subtitle">Qualidade Total</div>
+        </div>
+        <div className="auth-tabs">
+          <button className={`auth-tab ${mode === 'login' ? 'active' : ''}`} onClick={() => { setMode('login'); setError(''); }} data-testid="auth-tab-login">Entrar</button>
+          <button className={`auth-tab ${mode === 'register' ? 'active' : ''}`} onClick={() => { setMode('register'); setError(''); }} data-testid="auth-tab-register">Cadastrar</button>
+        </div>
+        <form onSubmit={handleSubmit} className="auth-form" data-testid="auth-form">
+          {mode === 'register' && (
+            <input value={name} onChange={e => setName(e.target.value)} placeholder="Seu nome"
+              className="auth-input" required data-testid="auth-name" />
+          )}
+          <input value={email} onChange={e => setEmail(e.target.value)} placeholder="Email"
+            type="email" className="auth-input" required data-testid="auth-email" />
+          <input value={password} onChange={e => setPassword(e.target.value)} placeholder="Senha"
+            type="password" className="auth-input" required data-testid="auth-password" />
+          {error && <div className="auth-error" data-testid="auth-error">{error}</div>}
+          <button type="submit" className="auth-submit" disabled={loading} data-testid="auth-submit">
+            {loading ? <Loader2 size={16} className="spin" /> : (mode === 'login' ? 'Entrar' : 'Cadastrar')}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 /* ===== APP ===== */
 export default function App() {
-  const { messages, input, setInput, sendMessage, isStreaming, resetChat, conversationId, loadConversation } = useStreamChat();
+  const { messages, input, setInput, sendMessage, isStreaming, resetChat, conversationId, loadConversation, uploadFile, uploadingFile } = useStreamChat();
   const messagesEndRef = useRef(null);
+  const fileInputRef = useRef(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarTab, setSidebarTab] = useState('conversations');
   const [conversations, setConversations] = useState([]);
   const [profiles, setProfiles] = useState([]);
   const [activeDossier, setActiveDossier] = useState(null);
+  const [user, setUser] = useState(null);
+  const [authChecked, setAuthChecked] = useState(false);
 
   const fetchConversations = useCallback(async () => {
     try { const res = await fetch(`${BACKEND_URL}/api/conversations`); const d = await res.json(); setConversations(d.conversations || []); } catch (e) {}
@@ -435,16 +557,35 @@ export default function App() {
     try { const res = await fetch(`${BACKEND_URL}/api/profiles`); const d = await res.json(); setProfiles(d.profiles || []); } catch (e) {}
   }, []);
 
-  useEffect(() => { fetchConversations(); fetchProfiles(); }, [fetchConversations, fetchProfiles]);
+  useEffect(() => {
+    const token = localStorage.getItem('agente17_token');
+    const savedUser = localStorage.getItem('agente17_user');
+    if (token && savedUser) {
+      try { setUser(JSON.parse(savedUser)); } catch (e) { /* invalid */ }
+    }
+    setAuthChecked(true);
+  }, []);
+
+  useEffect(() => { if (user) { fetchConversations(); fetchProfiles(); } }, [user, fetchConversations, fetchProfiles]);
 
   useEffect(() => {
-    if (messages.length > 0 && !isStreaming) {
+    if (messages.length > 0 && !isStreaming && user) {
       const t = setTimeout(() => { fetchConversations(); fetchProfiles(); }, 2500);
       return () => clearTimeout(t);
     }
-  }, [messages.length, isStreaming, fetchConversations, fetchProfiles]);
+  }, [messages.length, isStreaming, fetchConversations, fetchProfiles, user]);
 
   useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
+
+  const handleAuth = (userData) => { setUser(userData); };
+  const handleLogout = () => {
+    localStorage.removeItem('agente17_token');
+    localStorage.removeItem('agente17_user');
+    setUser(null);
+  };
+
+  if (!authChecked) return null;
+  if (!user) return <AuthScreen onAuth={handleAuth} />;
 
   const handleSelectConversation = (convId) => {
     setActiveDossier(null);
@@ -507,6 +648,10 @@ export default function App() {
           <button className="new-chat-btn" onClick={handleNewChat} data-testid="new-chat-btn">
             <RefreshCw size={13} /><span>Nova Conversa</span>
           </button>
+          <div className="header-user">
+            <span className="user-name">{user?.name}</span>
+            <button className="logout-btn" onClick={handleLogout} data-testid="logout-btn">Sair</button>
+          </div>
         </header>
 
         {activeDossier ? (
@@ -542,16 +687,34 @@ export default function App() {
 
             <div className="input-area" data-testid="input-area">
               <form onSubmit={(e) => { e.preventDefault(); sendMessage(); }} className="input-form" data-testid="chat-form">
+                <input
+                  type="file"
+                  ref={fileInputRef}
+                  style={{ display: 'none' }}
+                  accept=".pdf,.xlsx,.xls,.docx,.txt,.csv,.md"
+                  onChange={(e) => { if (e.target.files[0]) { uploadFile(e.target.files[0]); e.target.value = ''; } }}
+                  data-testid="file-input"
+                />
+                <button
+                  type="button"
+                  className="upload-btn"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isStreaming || uploadingFile}
+                  data-testid="upload-btn"
+                  title="Enviar arquivo (PDF, Excel, Word, TXT)"
+                >
+                  {uploadingFile ? <Loader2 size={16} className="spin" /> : <Paperclip size={16} />}
+                </button>
                 <input value={input} onChange={(e) => setInput(e.target.value)}
-                  placeholder="Pergunte sobre o leilao, mercado, compradores..."
-                  className="chat-input" disabled={isStreaming} data-testid="chat-input" />
-                <button type="submit" disabled={isStreaming || !input.trim()} className="send-btn" data-testid="send-btn">
+                  placeholder={uploadingFile ? 'Processando arquivo...' : 'Pergunte sobre o leilao, mercado, compradores...'}
+                  className="chat-input" disabled={isStreaming || uploadingFile} data-testid="chat-input" />
+                <button type="submit" disabled={isStreaming || uploadingFile || !input.trim()} className="send-btn" data-testid="send-btn">
                   {isStreaming ? <Loader2 size={18} className="spin" /> : <Send size={18} />}
                 </button>
               </form>
               <div className="input-footer">
                 <span className="status-text" data-testid="status-text">
-                  Agente 17 - {isStreaming ? 'Processando...' : 'Pronto'}
+                  Agente 17 - {uploadingFile ? 'Processando arquivo...' : isStreaming ? 'Processando...' : 'Pronto'} | PDF, XLSX, DOCX, TXT
                 </span>
               </div>
             </div>
