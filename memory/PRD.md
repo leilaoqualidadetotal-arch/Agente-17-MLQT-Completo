@@ -1,87 +1,66 @@
 # Agente 17 MLQT - PRD (Product Requirements Document)
 
 ## Original Problem Statement
-Transformar o Agente 17 (assistente de chat para o 17o Mega Leilao Qualidade Total da RC Agropecuaria) em uma ferramenta de inteligencia de mercado e marketing de elite, capaz de pesquisar perfis de compradores, monitorar precos do mercado pecuario em tempo real, e lembrar interacoes passadas.
+Transformar o Agente 17 em ferramenta de inteligencia de mercado e marketing de elite para o 17o Mega Leilao Qualidade Total da RC Agropecuaria. Capacidades: pesquisar perfis de compradores, monitorar mercado pecuario, lembrar interacoes passadas, gerar dossies completos.
 
 ## Architecture
-- **Frontend**: React 18 (create-react-app) on port 3000
+- **Frontend**: React 18 on port 3000
 - **Backend**: FastAPI (Python) on port 8001
-- **Database**: Supabase PostgreSQL with pgvector extension
+- **Database**: Supabase PostgreSQL with pgvector
 - **AI**: OpenAI GPT-4o with function calling (streaming)
 - **Web Search**: Tavily API
-- **Memory**: Supabase pgvector for semantic search (text-embedding-3-small)
-
-## User Personas
-1. **Equipe Comercial RC Agropecuaria** - Usa o agente para gerar dossies de compradores e entender o mercado
-2. **Compradores/Pecuaristas** - Interagem com o agente para informacoes sobre o leilao e mercado
-3. **Rodrigo Canabrava (Organizador)** - Supervisiona a inteligencia de mercado e marketing
-
-## Core Requirements
-- Chat com streaming em tempo real
-- 5 Tools do agente: searchWeb, getMarketTrends, generateBuyerDossier, saveMemory, recallMemory
-- Memoria de longo prazo com busca semantica (pgvector)
-- Interface premium (verde escuro + dourado) representando a marca RC Agropecuaria
-- Indicadores visuais de execucao de ferramentas
-- Markdown rendering para tabelas, listas e formatacao rica
+- **Memory**: Supabase pgvector (text-embedding-3-small)
 
 ## What's Been Implemented
 
-### Backend (server.py)
-- FastAPI app com chat endpoint (SSE streaming)
-- OpenAI GPT-4o com function calling (5 tools)
-- Tavily API integration para pesquisa web
-- Supabase pgvector para memoria semantica
-- Endpoints: /api/health, /api/chat, /api/memories, /api/profiles
-- Conversation CRUD: /api/conversations (GET, POST), /api/conversations/{id} (GET, DELETE)
-- Auto-setup do banco de dados no startup (3 tables: auction_memories, buyer_profiles, conversations)
+### P0 - Core (ALL DONE)
+- [x] Chat streaming com OpenAI GPT-4o
+- [x] 5 Tools: searchWeb, getMarketTrends, generateBuyerDossier, saveMemory, recallMemory
+- [x] Supabase pgvector memory (24 memorias do 16o leilao)
+- [x] Premium UI (verde escuro + dourado)
+- [x] RAG system functional
 
-### Frontend (App.js + index.css)
-- Chat interface premium com tema verde escuro/dourado
-- Custom useStreamChat hook para streaming SSE
-- ReactMarkdown com remark-gfm para tabelas e formatacao rica
-- Indicadores animados de tool execution
-- Suggestion chips para inicio rapido
-- **Sidebar com duas abas: Conversas e Compradores**
-- **Historico de conversas persistente (auto-save apos resposta)**
-- **Dashboard de compradores pesquisados com avatares**
-- Botao Nova Conversa no header e sidebar
-- Toggle button para abrir/fechar sidebar
-- Responsivo para mobile e desktop
+### P1 - Conversation & Sidebar (ALL DONE)
+- [x] Historico de conversas persistente (auto-save Supabase)
+- [x] Sidebar com abas Conversas + Compradores
+- [x] CRUD completo de conversas
 
-### Data Ingestion (seed_memory.py) - DONE Feb 2026
-- 24 memorias do 16o Leilao carregadas no Supabase pgvector
-- Similaridade threshold otimizado para 0.15 com limit 10 resultados
+### P1 - Sistema de Dossies (ALL DONE - Feb 2026)
+- [x] 20 compradores pre-populados do 16o leilao (seed_buyers.py)
+- [x] Dossie completo por comprador com secoes:
+  - Identificacao (empresas, fazendas, localizacao)
+  - Historico de Compras (stats + tabela detalhada de lotes)
+  - Analise de Potencial (tipo, tendencia, capacidade, notas)
+  - Envolvimento com Evento (edicoes, premiacoes, fidelidade)
+  - Presenca Digital (enriquecimento web sob demanda via Tavily)
+  - Observacoes
+- [x] Enriquecimento web sob demanda (Tavily search + memoria interna)
+- [x] Sidebar ordenada por valor investido
+- [x] Navegacao dossie <-> chat
+
+### API Endpoints
+- GET /api/health
+- POST /api/chat (SSE streaming)
+- GET /api/memories
+- GET /api/profiles (20 buyers, sorted by total_invested)
+- GET /api/profiles/{id} (full dossier)
+- POST /api/profiles/{id}/enrich (web enrichment)
+- GET /api/conversations
+- GET /api/conversations/{id}
+- POST /api/conversations
+- DELETE /api/conversations/{id}
 
 ### Testing
-- Iteration 2: Backend 100% (11/11), Frontend 100%
-- Iteration 3: Backend 100% (18/18), Frontend 100% (sidebar, conversations, buyers all passing)
+- Iteration 4: Backend 24/24 (100%), Frontend 100%
 
-## Prioritized Backlog
+## Remaining Backlog
 
-### P0 (Critical) - ALL DONE
-- [x] Chat streaming com OpenAI
-- [x] Tool calling (search, market, dossier, memory)
-- [x] Supabase pgvector memory
-- [x] Premium UI
-- [x] Data ingestion do 16o leilao (24 memorias)
-- [x] RAG system functional and tested
-
-### P1 (Important) - ALL DONE
-- [x] Historico de conversas persistente (sidebar + Supabase)
-- [x] Dashboard de perfis de compradores salvos (sidebar tab)
-- [x] Melhor exibicao com sidebar UI premium
-
-### P1 (Remaining)
+### P1
 - [ ] Export de dossies em PDF
 - [ ] Autenticacao de usuarios
 
-### P2 (Nice to Have)
+### P2
 - [ ] Graficos de tendencias de mercado (Recharts)
 - [ ] Notificacoes push para mudancas de preco
 - [ ] Integracao com WhatsApp
 - [ ] Multi-idioma (ES, EN)
-
-## Next Tasks
-1. Export de dossies em PDF
-2. Autenticacao de usuarios
-3. Graficos de tendencias de mercado (Recharts)
