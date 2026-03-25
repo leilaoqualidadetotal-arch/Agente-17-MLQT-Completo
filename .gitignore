@@ -24,3 +24,7 @@ yarn-error.log*
 .DS_Store
 *.pem
 Thumbs.db
+-e 
+# Environment files
+*.env
+*.env.*
