@@ -13,54 +13,52 @@
 ## Funcionalidades Implementadas
 
 ### Core
-- Autenticacao (login/registro/logout)
-- Chat principal com IA (GPT-4o) e 10 ferramentas automaticas
-- Upload de documentos (PDF, Excel, Word, TXT, CSV) com extracao e processamento automatico
+- Autenticacao, chat com IA + 10 ferramentas automaticas
+- Upload de documentos (PDF, Excel, Word, TXT, CSV) com processamento automatico
 - Memoria semantica de longo prazo (saveMemory/recallMemory com pgvector)
 
 ### Inteligencia Semantica
-- Classificacao automatica de documentos (fechamento, catalogo, planilha, lista de contatos)
-- Resolucao de identidade de compradores (variacoes de nome, abreviacoes, aliases)
-- Busca semantica por nome exato, parcial, reverso e aliases
-- Processamento automatico: upload -> identifica tipo -> salva na memoria -> cria dossies
-- Diferenciacao: compradores vs vendedor vs fazendas de origem vs fazendas de destino
+- Classificacao automatica de documentos
+- Resolucao de identidade com Jaccard + Levenshtein fuzzy (score >= 0.7)
+  - "Hugo Andreany" = "Hugo Andreani" (fuzzy match)
+  - "Faz. Agropecuaria" = "Fazenda Agropecuária" (normalizacao + expansao)
+- Aliases salvos automaticamente quando nomes diferentes sao usados
+- Diferenciacao: compradores vs vendedor vs fazendas de origem vs destino
 
-### Compradores (Dossies)
-- updateBuyerDossier: Cria/atualiza perfis multi-edicao automaticamente
-- generateBuyerDossier: Gera dossie completo de marketing
-- Exportacao PDF de dossies
-- Modelo multi-edicao: identidade, edicoes, historico, analise web
+### Dossies de Compradores (Multi-Edicao)
+- **Lotes detalhados**: Cada lote com numero, raca, sexo, categoria, quantidade, valor, valor/cab, fazenda origem
+- **Perfil de compra automatico**: Racas preferidas, preferencia de sexo (macho/femea/misto), distribuicao por raca e sexo
+- **Historico cross-edition**: Total investido, animais, lotes, recorrencia, tendencia (crescente/decrescente/estavel)
+- **Calculo automatico**: Se lotes detalhados sao fornecidos, totais sao calculados dos lotes
 
 ### Marketing WhatsApp
-- addMarketingGuest: Convida convidado e envia mensagem automatica via WhatsApp
-- listMarketingGuests, getGuestDetails, sendGuestMessage
-- Conversa automatica com IA (respostas inteligentes)
-- Dossie automatico de convidados (analise em toda msg recebida)
-- Resolucao de LID (Linked ID) do WhatsApp
-- QR Code scanning para conectar telefone
+- Convite automatico, conversa IA, dossie de marketing, resolucao LID
 
-### Ferramentas de Pesquisa
-- searchWeb: Pesquisa na internet via Tavily
-- getMarketTrends: Cotacoes do mercado pecuario
-
-## Fluxo de Uso Principal
-1. Usuario envia PDF/Excel com dados de leilao via chat (icone de clip)
-2. Sistema extrai texto automaticamente
-3. IA identifica tipo do documento e salva na memoria
-4. IA processa CADA comprador via updateBuyerDossier (cria ou atualiza)
-5. IA gera relatorio detalhado e sugere proximos passos
-6. Dossies ficam disponiveis na aba Compradores
-7. Usuario pode convidar compradores via WhatsApp pela aba Marketing
+## Modelo de Dados - Dossie do Comprador
+```json
+{
+  "identity": { "full_name", "aliases", "companies", "farms", "destination_farms", "buyer_type", "city", "state" },
+  "editions": {
+    "14": {
+      "lots": [
+        { "lot_number": "05", "breed": "Nelore", "sex": "femea", "category": "bezerra", "quantity": 50, "total_value": 165000, "unit_value": 3300, "origin_farm": "Villa Canabrava" }
+      ],
+      "total_invested", "total_lots", "total_animals", "avg_price_per_animal",
+      "preferred_breeds", "preferred_type", "breed_distribution", "sex_distribution"
+    }
+  },
+  "buying_profile": { "preferred_breeds", "sex_preference", "breed_distribution", "sex_distribution", "investment_trend", "avg_price_per_animal_all_time" },
+  "overall_history": { "editions_participated", "total_invested_all_time", "total_animals_all_time", "recurrence_level" }
+}
+```
 
 ## Estado Atual: PRONTO PARA INICIALIZACAO
-- Banco de dados 100% limpo
-- 3 usuarios: Roberth, Rodrigo, Dev
-- Todas as funcionalidades validadas end-to-end
-- WhatsApp conectado
-- Processamento automatico de documentos validado
+- Banco 100% limpo
+- 3 usuarios
+- Todas funcionalidades validadas end-to-end
 
 ## Backlog
-- P2: Enriquecimento web proativo de convidados
-- P3: Dashboard marketing com metricas
-- P3: Score de propensao a compra automatico
-- P3: Refatoracao server.py em modulos separados
+- P2: Enriquecimento web proativo
+- P3: Dashboard marketing
+- P3: Score de propensao a compra
+- P3: Refatoracao server.py

@@ -18,6 +18,8 @@ import asyncpg
 import pdfplumber
 import openpyxl
 from docx import Document as DocxDocument
+import unicodedata
+import re
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.lib.colors import HexColor
@@ -187,9 +189,13 @@ O mesmo comprador pode aparecer de MULTIPLAS formas. Voce DEVE reconhecer:
 4. **QUARTO**: Para CADA comprador, chame updateBuyerDossier com:
    - buyerName: Nome completo (CANONICO - verifique se ja existe)
    - edition: Numero da edicao do leilao
-   - newInfo: TODAS as informacoes detalhadas (lotes, valores, quantidades, racas, peso, tipo)
+   - newInfo: Resumo geral das compras
+   - lots: OBRIGATORIO - Array com CADA lote detalhado:
+     * lot_number, breed (raca), sex (macho/femea), category (bezerro/bezerra/novilho/novilha/touro/vaca/matriz)
+     * quantity, total_value (R$), unit_value (R$ por animal)
+     * origin_farm (fazenda de ORIGEM - fazenda do vendedor), weight_avg, notes
    - companies, farms, location, role, buyerType quando disponiveis
-   - totalInvested, totalLots, totalAnimals quando disponiveis
+   - totalInvested, totalLots, totalAnimals (calculados automaticamente dos lotes se nao informados)
 5. NAO pule NENHUM comprador. Processe TODOS, um por um
 6. updateBuyerDossier CRIA automaticamente novos compradores se nao existirem
 7. NUNCA diga que nao pode criar perfis. A ferramenta faz isso automaticamente
@@ -293,13 +299,32 @@ TOOLS = [
                 "properties": {
                     "buyerName": {"type": "string", "description": "Nome completo do comprador (pode ser nome de pessoa, fazenda ou empresa)"},
                     "edition": {"type": "integer", "description": "Numero da edicao do leilao (ex: 14, 15, 16, 17)"},
-                    "newInfo": {"type": "string", "description": "TODAS as informacoes: lotes comprados, valores, quantidades, racas, peso, tipo de animal, premiacoes, etc."},
+                    "newInfo": {"type": "string", "description": "Resumo geral de todas as compras nesta edicao"},
+                    "lots": {
+                        "type": "array",
+                        "description": "Lista DETALHADA de cada lote comprado. OBRIGATORIO quando os dados dos lotes estiverem disponiveis.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "lot_number": {"type": "string", "description": "Numero do lote (ex: '01', '05A', '12')"},
+                                "breed": {"type": "string", "description": "Raca do animal (ex: 'Nelore', 'Guzonel', 'Angus', 'Guzera')"},
+                                "sex": {"type": "string", "description": "Sexo: 'macho' ou 'femea'"},
+                                "category": {"type": "string", "description": "Categoria: 'bezerro', 'bezerra', 'novilho', 'novilha', 'touro', 'vaca', 'matriz'"},
+                                "quantity": {"type": "integer", "description": "Quantidade de animais no lote"},
+                                "total_value": {"type": "number", "description": "Valor total pago pelo lote em R$"},
+                                "unit_value": {"type": "number", "description": "Valor por animal (total_value / quantity)"},
+                                "weight_avg": {"type": "string", "description": "Peso medio dos animais se disponivel"},
+                                "origin_farm": {"type": "string", "description": "Fazenda de origem dos animais (fazenda do VENDEDOR)"},
+                                "notes": {"type": "string", "description": "Observacoes adicionais (ex: premiado, destaque, etc.)"}
+                            }
+                        }
+                    },
                     "companies": {"type": "string", "description": "Empresas do comprador, separadas por virgula"},
                     "farms": {"type": "string", "description": "Fazendas do comprador (destino do gado), separadas por virgula"},
                     "destinationFarm": {"type": "string", "description": "Fazenda de destino do gado comprado (onde o gado sera levado)"},
                     "location": {"type": "string", "description": "Cidade-UF do comprador"},
                     "role": {"type": "string", "description": "Funcao/descricao (ex: Pecuarista, Empresario)"},
-                    "buyerType": {"type": "string", "description": "Tipo: pessoa, fazenda ou empresa. Use 'fazenda' se o comprador comprou em nome de fazenda, 'empresa' para empresas agropecuarias"},
+                    "buyerType": {"type": "string", "description": "Tipo: pessoa, fazenda ou empresa"},
                     "totalInvested": {"type": "number", "description": "Total investido nesta edicao em reais"},
                     "totalLots": {"type": "integer", "description": "Total de lotes comprados nesta edicao"},
                     "totalAnimals": {"type": "integer", "description": "Total de animais comprados nesta edicao"}
@@ -620,35 +645,121 @@ async def tool_recall_memory(query):
         return json.dumps({"status": "error", "message": str(e), "results": []})
 
 
-async def tool_update_buyer_dossier(buyer_name, new_info, edition=None, companies="", farms="", location="", role="", buyer_type="", destination_farm="", total_invested=0, total_lots=0, total_animals=0):
-    """Create or update a buyer's multi-edition dossier"""
+async def tool_update_buyer_dossier(buyer_name, new_info, edition=None, companies="", farms="", location="", role="", buyer_type="", destination_farm="", total_invested=0, total_lots=0, total_animals=0, lots=None):
+    """Create or update a buyer's multi-edition dossier with detailed lot data"""
     if not db_pool:
         return json.dumps({"status": "error", "message": "Database nao disponivel"})
+    if lots is None:
+        lots = []
+
+    def normalize_name(name):
+        """Normalize name for comparison: remove accents, lowercase, expand abbreviations"""
+        if not name:
+            return ""
+        # Remove accents
+        nfkd = unicodedata.normalize('NFKD', name)
+        ascii_name = ''.join(c for c in nfkd if not unicodedata.combining(c))
+        # Lowercase
+        n = ascii_name.lower().strip()
+        # Expand common abbreviations
+        n = re.sub(r'\bfaz\.?\b', 'fazenda', n)
+        n = re.sub(r'\bdr\.?\b', 'doutor', n)
+        n = re.sub(r'\bsr\.?\b', 'senhor', n)
+        n = re.sub(r'\bsra\.?\b', 'senhora', n)
+        n = re.sub(r'\bltda\.?\b', 'limitada', n)
+        # Remove extra spaces and punctuation
+        n = re.sub(r'[^\w\s]', ' ', n)
+        n = re.sub(r'\s+', ' ', n).strip()
+        return n
+
+    def _levenshtein(s1, s2):
+        if len(s1) < len(s2):
+            return _levenshtein(s2, s1)
+        if len(s2) == 0:
+            return len(s1)
+        prev = range(len(s2) + 1)
+        for i, c1 in enumerate(s1):
+            curr = [i + 1]
+            for j, c2 in enumerate(s2):
+                curr.append(min(prev[j + 1] + 1, curr[j] + 1, prev[j] + (c1 != c2)))
+            prev = curr
+        return prev[-1]
+
+    def name_similarity(name1, name2):
+        """Calculate similarity between two names using Jaccard + Levenshtein fuzzy"""
+        n1 = normalize_name(name1)
+        n2 = normalize_name(name2)
+        if n1 == n2:
+            return 1.0
+        if n1 in n2 or n2 in n1:
+            return 0.9
+        words1 = set(n1.split())
+        words2 = set(n2.split())
+        stop_words = {'de', 'do', 'da', 'dos', 'das', 'e', 'ltda', 'limitada', 'fazenda', 'agropecuaria'}
+        sig1 = words1 - stop_words
+        sig2 = words2 - stop_words
+        if not sig1 or not sig2:
+            sig1, sig2 = words1, words2
+        intersection = sig1 & sig2
+        union = sig1 | sig2
+        if not union:
+            return 0.0
+        jaccard = len(intersection) / len(union)
+        sorted1 = sorted(sig1)
+        sorted2 = sorted(sig2)
+        if sorted1 and sorted2 and sorted1[0] == sorted2[0]:
+            jaccard = min(1.0, jaccard + 0.15)
+        # Fuzzy: words almost identical (1-2 char diff) count as matches
+        unmatched1 = sig1 - intersection
+        unmatched2 = sig2 - intersection
+        fuzzy = 0
+        for w1 in unmatched1:
+            for w2 in unmatched2:
+                ml = max(len(w1), len(w2))
+                if ml > 0 and _levenshtein(w1, w2) <= max(1, ml // 4):
+                    fuzzy += 1
+                    break
+        if fuzzy > 0 and union:
+            jaccard = min(1.0, jaccard + (fuzzy / len(union)) * 0.8)
+        # Full string Levenshtein
+        ml = max(len(n1), len(n2))
+        if ml > 0:
+            lev_sim = 1.0 - (_levenshtein(n1, n2) / ml)
+            if lev_sim > 0.85:
+                jaccard = max(jaccard, lev_sim)
+        return jaccard
+
     try:
         async with db_pool.acquire() as conn:
-            # Exact match first
-            row = await conn.fetchrow(
-                "SELECT id, full_name, dossier_data FROM buyer_profiles WHERE LOWER(full_name) = $1",
-                buyer_name.lower()
+            # Smart name matching with similarity
+            all_profiles = await conn.fetch(
+                "SELECT id, full_name, dossier_data FROM buyer_profiles"
             )
-            # Partial match (contains)
-            if not row:
-                row = await conn.fetchrow(
-                    "SELECT id, full_name, dossier_data FROM buyer_profiles WHERE LOWER(full_name) LIKE $1",
-                    f"%{buyer_name.lower()}%"
-                )
-            # Reverse partial match (buyer_name contains existing name)
-            if not row:
-                row = await conn.fetchrow(
-                    "SELECT id, full_name, dossier_data FROM buyer_profiles WHERE $1 LIKE '%' || LOWER(full_name) || '%'",
-                    buyer_name.lower()
-                )
-            # Check aliases in dossier_data
-            if not row:
-                row = await conn.fetchrow(
-                    "SELECT id, full_name, dossier_data FROM buyer_profiles WHERE dossier_data->'identity'->'aliases' ? $1",
-                    buyer_name
-                )
+            row = None
+            best_score = 0.0
+            normalized_input = normalize_name(buyer_name)
+
+            for profile in all_profiles:
+                score = name_similarity(buyer_name, profile["full_name"])
+                # Also check aliases
+                if score < 0.7:
+                    try:
+                        pd = json.loads(profile["dossier_data"]) if profile["dossier_data"] else {}
+                        aliases = pd.get("identity", {}).get("aliases", [])
+                        for alias in aliases:
+                            alias_score = name_similarity(buyer_name, alias)
+                            score = max(score, alias_score)
+                    except:
+                        pass
+                if score > best_score:
+                    best_score = score
+                    if score >= 0.7:
+                        row = profile
+
+            if row:
+                logger.info(f"Buyer matched: '{buyer_name}' -> '{row['full_name']}' (score={best_score:.2f})")
+            else:
+                logger.info(f"Buyer new: '{buyer_name}' (best_score={best_score:.2f})")
 
             today = datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M')
             ed_key = str(edition) if edition else None
@@ -659,6 +770,12 @@ async def tool_update_buyer_dossier(buyer_name, new_info, edition=None, companie
                     dossier = _ensure_v2_structure(dossier)
 
                 ident = dossier.get("identity", {})
+                # Save alias if the name used is different from the canonical name
+                if buyer_name.lower() != row["full_name"].lower():
+                    aliases = ident.get("aliases", [])
+                    if buyer_name not in aliases:
+                        aliases.append(buyer_name)
+                    ident["aliases"] = aliases
                 if companies:
                     existing = ident.get("companies", [])
                     for c in companies.split(","):
@@ -704,12 +821,51 @@ async def tool_update_buyer_dossier(buyer_name, new_info, edition=None, companie
                         ed["total_animals"] = max(ed["total_animals"], total_animals)
                     if total_animals > 0 and total_invested > 0:
                         ed["avg_price_per_animal"] = int(total_invested / total_animals)
+
+                    # Process detailed lots
+                    if lots:
+                        existing_lot_nums = {l.get("lot_number") for l in ed.get("lots", [])}
+                        for lot in lots:
+                            if lot.get("lot_number") and lot["lot_number"] not in existing_lot_nums:
+                                ed["lots"].append(lot)
+                                existing_lot_nums.add(lot["lot_number"])
+                        # Auto-calculate from lots if totals not provided
+                        if ed["lots"]:
+                            if total_invested == 0:
+                                ed["total_invested"] = sum(l.get("total_value", 0) for l in ed["lots"])
+                            if total_lots == 0:
+                                ed["total_lots"] = len(ed["lots"])
+                            if total_animals == 0:
+                                ed["total_animals"] = sum(l.get("quantity", 0) for l in ed["lots"])
+                            if ed["total_animals"] > 0 and ed["total_invested"] > 0:
+                                ed["avg_price_per_animal"] = int(ed["total_invested"] / ed["total_animals"])
+                            # Extract preferred breeds from lots
+                            breed_count = {}
+                            sex_count = {"macho": 0, "femea": 0}
+                            category_count = {}
+                            for l in ed["lots"]:
+                                breed = l.get("breed", "")
+                                if breed:
+                                    breed_count[breed] = breed_count.get(breed, 0) + l.get("quantity", 1)
+                                sex = l.get("sex", "")
+                                if sex in sex_count:
+                                    sex_count[sex] += l.get("quantity", 1)
+                                cat = l.get("category", "")
+                                if cat:
+                                    category_count[cat] = category_count.get(cat, 0) + l.get("quantity", 1)
+                            ed["preferred_breeds"] = sorted(breed_count.keys(), key=lambda b: breed_count[b], reverse=True)
+                            ed["preferred_type"] = "femeas" if sex_count["femea"] > sex_count["macho"] else "machos" if sex_count["macho"] > sex_count["femea"] else "misto"
+                            ed["breed_distribution"] = breed_count
+                            ed["sex_distribution"] = sex_count
+                            ed["category_distribution"] = category_count
+
                     existing_notes = ed.get("notes", "")
                     if new_info not in existing_notes:
                         ed["notes"] = (existing_notes + f"\n[{today}] {new_info}").strip()
                     editions_dict[ed_key] = ed
                     dossier["editions"] = editions_dict
 
+                    # Rebuild overall_history + buying_profile
                     oh = dossier.get("overall_history", {})
                     all_eds = sorted([int(k) for k in editions_dict.keys()])
                     oh["editions_participated"] = all_eds
@@ -720,6 +876,43 @@ async def tool_update_buyer_dossier(buyer_name, new_info, edition=None, companie
                     oh["total_animals_all_time"] = sum(e.get("total_animals", 0) for e in editions_dict.values())
                     oh["recurrence_level"] = "alto" if len(all_eds) >= 3 else "medio" if len(all_eds) == 2 else "baixo"
                     dossier["overall_history"] = oh
+
+                    # Build buying profile from ALL editions
+                    bp = dossier.get("buying_profile", {})
+                    all_breeds = {}
+                    all_sex = {"macho": 0, "femea": 0}
+                    all_categories = {}
+                    all_lots_detail = []
+                    for ek, ev in editions_dict.items():
+                        for l in ev.get("lots", []):
+                            all_lots_detail.append({**l, "edition": ek})
+                            breed = l.get("breed", "")
+                            if breed:
+                                all_breeds[breed] = all_breeds.get(breed, 0) + l.get("quantity", 1)
+                            sex = l.get("sex", "")
+                            if sex in all_sex:
+                                all_sex[sex] += l.get("quantity", 1)
+                            cat = l.get("category", "")
+                            if cat:
+                                all_categories[cat] = all_categories.get(cat, 0) + l.get("quantity", 1)
+                    bp["preferred_breeds"] = sorted(all_breeds.keys(), key=lambda b: all_breeds[b], reverse=True)
+                    bp["breed_distribution"] = all_breeds
+                    bp["sex_preference"] = "femeas" if all_sex["femea"] > all_sex["macho"] else "machos" if all_sex["macho"] > all_sex["femea"] else "misto"
+                    bp["sex_distribution"] = all_sex
+                    bp["category_distribution"] = all_categories
+                    bp["total_lots_history"] = len(all_lots_detail)
+                    if oh.get("total_animals_all_time", 0) > 0 and oh.get("total_invested_all_time", 0) > 0:
+                        bp["avg_price_per_animal_all_time"] = int(oh["total_invested_all_time"] / oh["total_animals_all_time"])
+                    # Investment trend across editions
+                    if len(all_eds) >= 2:
+                        inv_by_ed = [(ek, editions_dict[str(ek)].get("total_invested", 0)) for ek in all_eds]
+                        if inv_by_ed[-1][1] > inv_by_ed[0][1]:
+                            bp["investment_trend"] = "crescente"
+                        elif inv_by_ed[-1][1] < inv_by_ed[0][1]:
+                            bp["investment_trend"] = "decrescente"
+                        else:
+                            bp["investment_trend"] = "estavel"
+                    dossier["buying_profile"] = bp
 
                 changelog = dossier.get("changelog", [])
                 changelog.append({"date": today, "action": "updated", "details": f"Ed {edition or '?'}: {new_info[:150]}"})
@@ -762,7 +955,47 @@ async def tool_update_buyer_dossier(buyer_name, new_info, edition=None, companie
                     "changelog": [{"date": today, "action": "created", "details": f"Ed {edition or '?'}: {new_info[:150]}"}]
                 }
                 if ed_key:
-                    new_dossier["editions"][ed_key] = {"event_name": f"{edition}o Leilao Qualidade Total", "total_invested": total_invested, "total_lots": total_lots, "total_animals": total_animals, "avg_price_per_animal": int(total_invested / total_animals) if total_animals > 0 else 0, "preferred_breeds": [], "preferred_type": "", "lots": [], "awards": [], "notes": f"[{today}] {new_info}", "special_mentions": ""}
+                    ed_data = {"event_name": f"{edition}o Leilao Qualidade Total", "total_invested": total_invested, "total_lots": total_lots, "total_animals": total_animals, "avg_price_per_animal": int(total_invested / total_animals) if total_animals > 0 else 0, "preferred_breeds": [], "preferred_type": "", "lots": [], "awards": [], "notes": f"[{today}] {new_info}", "special_mentions": ""}
+                    # Process detailed lots
+                    if lots:
+                        ed_data["lots"] = lots
+                        if total_invested == 0:
+                            ed_data["total_invested"] = sum(l.get("total_value", 0) for l in lots)
+                        if total_lots == 0:
+                            ed_data["total_lots"] = len(lots)
+                        if total_animals == 0:
+                            ed_data["total_animals"] = sum(l.get("quantity", 0) for l in lots)
+                        if ed_data["total_animals"] > 0 and ed_data["total_invested"] > 0:
+                            ed_data["avg_price_per_animal"] = int(ed_data["total_invested"] / ed_data["total_animals"])
+                        # Extract preferences from lots
+                        breed_count = {}
+                        sex_count = {"macho": 0, "femea": 0}
+                        for l in lots:
+                            breed = l.get("breed", "")
+                            if breed:
+                                breed_count[breed] = breed_count.get(breed, 0) + l.get("quantity", 1)
+                            sex = l.get("sex", "")
+                            if sex in sex_count:
+                                sex_count[sex] += l.get("quantity", 1)
+                        ed_data["preferred_breeds"] = sorted(breed_count.keys(), key=lambda b: breed_count[b], reverse=True)
+                        ed_data["preferred_type"] = "femeas" if sex_count["femea"] > sex_count["macho"] else "machos" if sex_count["macho"] > sex_count["femea"] else "misto"
+                        ed_data["breed_distribution"] = breed_count
+                        ed_data["sex_distribution"] = sex_count
+                    new_dossier["editions"][ed_key] = ed_data
+                    # Build initial buying profile
+                    new_dossier["buying_profile"] = {
+                        "preferred_breeds": ed_data.get("preferred_breeds", []),
+                        "sex_preference": ed_data.get("preferred_type", ""),
+                        "breed_distribution": ed_data.get("breed_distribution", {}),
+                        "sex_distribution": ed_data.get("sex_distribution", {}),
+                        "total_lots_history": len(lots) if lots else total_lots,
+                        "avg_price_per_animal_all_time": ed_data["avg_price_per_animal"],
+                        "investment_trend": "novo"
+                    }
+                    # Update overall from actual lot data
+                    new_dossier["overall_history"]["total_invested_all_time"] = ed_data["total_invested"]
+                    new_dossier["overall_history"]["total_lots_all_time"] = ed_data["total_lots"]
+                    new_dossier["overall_history"]["total_animals_all_time"] = ed_data["total_animals"]
 
                 await conn.execute("INSERT INTO buyer_profiles (full_name, dossier_data) VALUES ($1, $2::jsonb)", buyer_name, json.dumps(new_dossier, ensure_ascii=False))
 
@@ -1079,7 +1312,8 @@ async def execute_tool(tool_name, args):
             args.get("role", ""), args.get("buyerType", ""),
             args.get("destinationFarm", ""),
             args.get("totalInvested", 0),
-            args.get("totalLots", 0), args.get("totalAnimals", 0)
+            args.get("totalLots", 0), args.get("totalAnimals", 0),
+            args.get("lots")
         )
     elif tool_name == "addMarketingGuest":
         return await tool_add_marketing_guest(args["guestName"], args["phone"], args.get("context", ""))
