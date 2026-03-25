@@ -345,12 +345,35 @@ async def tool_generate_buyer_dossier(buyer_name):
         if db_pool:
             try:
                 async with db_pool.acquire() as conn:
-                    await conn.execute("""
-                        INSERT INTO buyer_profiles (full_name, dossier_data, last_search)
-                        VALUES ($1, $2::jsonb, NOW())
-                        ON CONFLICT (full_name)
-                        DO UPDATE SET dossier_data = $2::jsonb, last_search = NOW()
-                    """, buyer_name, json.dumps({"web_results": unique_results[:10], "memory": memory_results}))
+                    existing = await conn.fetchrow(
+                        "SELECT id, dossier_data FROM buyer_profiles WHERE LOWER(full_name) = $1",
+                        buyer_name.lower()
+                    )
+                    web_data = {
+                        "web_results": unique_results[:10],
+                        "memory_context": memory_results,
+                        "last_enriched": datetime.now(timezone.utc).isoformat(),
+                        "total_sources": len(unique_results)
+                    }
+                    if existing:
+                        dossier = json.loads(existing["dossier_data"]) if existing["dossier_data"] else {}
+                        dossier["web_profile"] = web_data
+                        has_lots = any(e.get("lots") for e in dossier.get("editions", {}).values())
+                        if has_lots:
+                            dossier["dossier_status"] = "enriquecido"
+                        await conn.execute(
+                            "UPDATE buyer_profiles SET dossier_data = $1::jsonb, last_search = NOW() WHERE id = $2",
+                            json.dumps(dossier, ensure_ascii=False), str(existing["id"])
+                        )
+                    else:
+                        new_dossier = _ensure_v2_structure({})
+                        new_dossier["identity"]["full_name"] = buyer_name
+                        new_dossier["web_profile"] = web_data
+                        new_dossier["dossier_status"] = "incompleto"
+                        await conn.execute(
+                            "INSERT INTO buyer_profiles (full_name, dossier_data, last_search) VALUES ($1, $2::jsonb, NOW())",
+                            buyer_name, json.dumps(new_dossier, ensure_ascii=False)
+                        )
             except Exception as e:
                 logger.error(f"Save buyer profile error: {e}")
 

@@ -335,20 +335,26 @@ function DossierView({ profile, onBack, onEnrich }) {
                 {currentEd.lots?.length > 0 && (
                   <div className="lots-table-wrap">
                     <table className="lots-table">
-                      <thead><tr><th>Lote</th><th>Qtd</th><th>Raca</th><th>Sexo</th><th>Peso @</th><th>R$/@</th><th>Total</th><th>Origem</th></tr></thead>
+                      <thead><tr><th>Lote</th><th>Qtd</th><th>Raca</th><th>Sexo</th><th>Peso</th><th>R$/cab</th><th>Total</th><th>Origem</th></tr></thead>
                       <tbody>
-                        {currentEd.lots.map((lot, i) => (
-                          <tr key={i}>
-                            <td className="lot-num">{lot.lot_number || lot.lot}</td>
-                            <td>{lot.quantity || lot.qty}</td>
-                            <td>{lot.breed}</td>
-                            <td>{lot.sex || '-'}</td>
-                            <td>{lot.weight_at ? `${lot.weight_at}@` : (lot.weight_kg > 0 ? `${lot.weight_kg}kg` : '-')}</td>
-                            <td>{lot.price_per_at ? fmt(lot.price_per_at) : (lot.price_installment ? fmt(lot.price_installment) : '-')}</td>
-                            <td className="lot-total">{fmt(lot.total_value || lot.total)}</td>
-                            <td className="lot-origin">{lot.origin_farm || '-'}</td>
-                          </tr>
-                        ))}
+                        {currentEd.lots.map((lot, i) => {
+                          const qty = lot.quantity || lot.qty || 0;
+                          const total = lot.total_value || lot.total || 0;
+                          const perAnimal = lot.price_per_animal || (qty > 0 ? Math.round(total / qty) : 0);
+                          const peso = lot.weight_at ? `${lot.weight_at}@` : lot.weight_kg ? `${lot.weight_kg}kg` : '-';
+                          return (
+                            <tr key={i}>
+                              <td className="lot-num">{lot.lot_number || lot.lot}</td>
+                              <td>{qty}</td>
+                              <td>{lot.breed}</td>
+                              <td>{lot.sex || '-'}</td>
+                              <td>{peso}</td>
+                              <td>{fmt(perAnimal)}</td>
+                              <td className="lot-total">{fmt(total)}</td>
+                              <td className="lot-origin">{lot.origin_farm || '-'}</td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
