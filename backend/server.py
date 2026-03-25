@@ -516,20 +516,129 @@ async def get_profiles():
     try:
         async with db_pool.acquire() as conn:
             rows = await conn.fetch(
-                "SELECT id, full_name, dossier_data, last_search FROM buyer_profiles ORDER BY last_search DESC LIMIT 50"
+                "SELECT id, full_name, dossier_data, last_search FROM buyer_profiles ORDER BY last_search DESC LIMIT 100"
             )
-            profiles = [
-                {
+            profiles = []
+            for r in rows:
+                data = json.loads(r["dossier_data"]) if r["dossier_data"] else {}
+                total = data.get("purchase_history", {}).get("total_invested", 0)
+                profiles.append({
                     "id": str(r["id"]),
                     "full_name": r["full_name"],
-                    "dossier_data": json.loads(r["dossier_data"]) if r["dossier_data"] else {},
+                    "total_invested": total,
+                    "dossier_data": data,
                     "last_search": r["last_search"].isoformat() if r["last_search"] else None
-                }
-                for r in rows
-            ]
+                })
+            profiles.sort(key=lambda x: x["total_invested"], reverse=True)
         return {"profiles": profiles}
     except Exception as e:
         return JSONResponse({"profiles": [], "error": str(e)})
+
+
+@app.get("/api/profiles/{profile_id}")
+async def get_profile(profile_id: str):
+    if not db_pool:
+        return JSONResponse({"error": "Database not connected"}, status_code=500)
+    try:
+        async with db_pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT id, full_name, dossier_data, last_search, social_handles FROM buyer_profiles WHERE id = $1",
+                profile_id
+            )
+            if not row:
+                return JSONResponse({"error": "Comprador nao encontrado"}, status_code=404)
+            return {
+                "id": str(row["id"]),
+                "full_name": row["full_name"],
+                "dossier_data": json.loads(row["dossier_data"]) if row["dossier_data"] else {},
+                "last_search": row["last_search"].isoformat() if row["last_search"] else None,
+                "social_handles": json.loads(row["social_handles"]) if row["social_handles"] else {}
+            }
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
+@app.post("/api/profiles/{profile_id}/enrich")
+async def enrich_profile(profile_id: str):
+    """Enrich a buyer profile with web search data"""
+    if not db_pool:
+        return JSONResponse({"error": "Database not connected"}, status_code=500)
+    try:
+        async with db_pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT id, full_name, dossier_data FROM buyer_profiles WHERE id = $1", profile_id
+            )
+            if not row:
+                return JSONResponse({"error": "Comprador nao encontrado"}, status_code=404)
+
+            buyer_name = row["full_name"]
+            dossier = json.loads(row["dossier_data"]) if row["dossier_data"] else {}
+            farms = dossier.get("identification", {}).get("farms", [])
+            companies = dossier.get("identification", {}).get("companies", [])
+
+            searches = [
+                f"{buyer_name} pecuarista agropecuaria perfil",
+                f"{buyer_name} LinkedIn fazenda rural",
+                f"{buyer_name} Instagram pecuaria gado"
+            ]
+            if farms:
+                searches.append(f"{farms[0]} {buyer_name}")
+            if companies:
+                searches.append(f"{companies[0]} agropecuaria")
+
+            all_results = []
+            for sq in searches:
+                try:
+                    results = await tavily_client.search(query=sq, search_depth="advanced", max_results=5)
+                    all_results.extend(results.get("results", []))
+                except Exception:
+                    continue
+
+            seen_urls = set()
+            unique_results = []
+            for r in all_results:
+                url = r.get("url", "")
+                if url not in seen_urls:
+                    seen_urls.add(url)
+                    unique_results.append({
+                        "title": r.get("title", ""),
+                        "url": url,
+                        "content": r.get("content", "")[:500]
+                    })
+
+            # Also search internal memory
+            memory_results = []
+            try:
+                emb_resp = await openai_client.embeddings.create(
+                    model="text-embedding-3-small", input=buyer_name
+                )
+                emb = emb_resp.data[0].embedding
+                emb_str = "[" + ",".join(str(x) for x in emb) + "]"
+                mem_rows = await conn.fetch("""
+                    SELECT content, category FROM auction_memories
+                    WHERE 1 - (embedding <=> $1::vector) > 0.2
+                    ORDER BY embedding <=> $1::vector LIMIT 5
+                """, emb_str)
+                memory_results = [{"content": r["content"][:300], "category": r["category"]} for r in mem_rows]
+            except Exception:
+                pass
+
+            dossier["web_profile"] = {
+                "web_results": unique_results[:15],
+                "memory_context": memory_results,
+                "last_enriched": datetime.now(timezone.utc).isoformat(),
+                "total_sources": len(unique_results)
+            }
+
+            await conn.execute("""
+                UPDATE buyer_profiles SET dossier_data = $1::jsonb, last_search = NOW()
+                WHERE id = $2
+            """, json.dumps(dossier), profile_id)
+
+        return {"status": "enriched", "web_results_count": len(unique_results)}
+    except Exception as e:
+        logger.error(f"Enrich profile error: {e}")
+        return JSONResponse({"error": str(e)}, status_code=500)
 
 
 @app.get("/api/conversations")

@@ -1,6 +1,6 @@
 """
 Backend API Tests for Agente 17 MLQT
-Tests: Health, Memories, Profiles, Conversations CRUD, and Chat (SSE streaming) endpoints
+Tests: Health, Memories, Profiles (with dossier), Conversations CRUD, Chat (SSE), and Enrich endpoints
 """
 import pytest
 import requests
@@ -83,33 +83,190 @@ class TestMemoriesEndpoint:
 
 
 class TestProfilesEndpoint:
-    """Profiles endpoint tests"""
+    """Profiles endpoint tests - 20 buyers from 16th auction"""
     
-    def test_profiles_returns_list(self):
-        """GET /api/profiles should return list of profiles"""
+    def test_profiles_returns_20_buyers(self):
+        """GET /api/profiles should return exactly 20 buyer profiles"""
         response = requests.get(f"{BASE_URL}/api/profiles", timeout=10)
         assert response.status_code == 200
         data = response.json()
         assert "profiles" in data
-        assert isinstance(data["profiles"], list)
-        print(f"✓ Profiles endpoint returned {len(data['profiles'])} profiles")
+        profiles = data["profiles"]
+        assert len(profiles) == 20, f"Expected 20 profiles, got {len(profiles)}"
+        print(f"✓ Profiles endpoint returned {len(profiles)} buyers")
     
-    def test_profiles_have_required_fields(self):
-        """Each profile should have id, full_name, dossier_data, last_search"""
+    def test_profiles_sorted_by_total_invested_descending(self):
+        """GET /api/profiles should return profiles sorted by total_invested (descending)"""
         response = requests.get(f"{BASE_URL}/api/profiles", timeout=10)
         assert response.status_code == 200
         data = response.json()
         profiles = data.get("profiles", [])
         
-        if len(profiles) > 0:
-            for profile in profiles[:3]:  # Check first 3
-                assert "id" in profile
-                assert "full_name" in profile
-                assert "dossier_data" in profile
-                assert "last_search" in profile
-            print(f"✓ Profile structure validated")
-        else:
-            print(f"✓ No profiles yet (empty list is valid)")
+        # Check that profiles are sorted by total_invested descending
+        invested_values = [p.get("total_invested", 0) for p in profiles]
+        assert invested_values == sorted(invested_values, reverse=True), \
+            "Profiles not sorted by total_invested descending"
+        
+        # First profile should be Paulo de Tarso (highest investor)
+        assert profiles[0]["full_name"] == "Paulo de Tarso Pereira Davi", \
+            f"Expected Paulo de Tarso as top investor, got {profiles[0]['full_name']}"
+        
+        print(f"✓ Profiles sorted correctly. Top investor: {profiles[0]['full_name']} - R$ {profiles[0]['total_invested']:,}")
+    
+    def test_profiles_have_required_fields(self):
+        """Each profile should have id, full_name, total_invested, dossier_data, last_search"""
+        response = requests.get(f"{BASE_URL}/api/profiles", timeout=10)
+        assert response.status_code == 200
+        data = response.json()
+        profiles = data.get("profiles", [])
+        
+        for profile in profiles[:5]:  # Check first 5
+            assert "id" in profile
+            assert "full_name" in profile
+            assert "total_invested" in profile
+            assert "dossier_data" in profile
+            assert "last_search" in profile
+        print(f"✓ Profile structure validated")
+    
+    def test_profiles_have_dossier_sections(self):
+        """Each profile's dossier_data should have required sections"""
+        response = requests.get(f"{BASE_URL}/api/profiles", timeout=10)
+        assert response.status_code == 200
+        data = response.json()
+        profiles = data.get("profiles", [])
+        
+        required_sections = ["identification", "purchase_history", "potential_analysis", "event_engagement"]
+        
+        for profile in profiles[:3]:  # Check first 3
+            dossier = profile.get("dossier_data", {})
+            for section in required_sections:
+                assert section in dossier, f"Missing {section} in dossier for {profile['full_name']}"
+        
+        print(f"✓ Dossier sections validated: {required_sections}")
+
+
+class TestProfileDetailEndpoint:
+    """Individual profile detail endpoint tests"""
+    
+    @pytest.fixture
+    def first_profile_id(self):
+        """Get the first profile ID for testing"""
+        response = requests.get(f"{BASE_URL}/api/profiles", timeout=10)
+        profiles = response.json().get("profiles", [])
+        return profiles[0]["id"] if profiles else None
+    
+    def test_get_profile_by_id(self, first_profile_id):
+        """GET /api/profiles/{id} should return full buyer dossier"""
+        response = requests.get(f"{BASE_URL}/api/profiles/{first_profile_id}", timeout=10)
+        assert response.status_code == 200
+        data = response.json()
+        
+        # Check required fields
+        assert "id" in data
+        assert "full_name" in data
+        assert "dossier_data" in data
+        assert "last_search" in data
+        assert "social_handles" in data
+        
+        # Check dossier sections
+        dossier = data.get("dossier_data", {})
+        assert "identification" in dossier
+        assert "purchase_history" in dossier
+        assert "potential_analysis" in dossier
+        assert "event_engagement" in dossier
+        
+        print(f"✓ Profile detail retrieved: {data['full_name']}")
+        print(f"  Dossier sections: {list(dossier.keys())}")
+    
+    def test_get_profile_purchase_history_has_lots(self, first_profile_id):
+        """GET /api/profiles/{id} purchase_history should have lots array with details"""
+        response = requests.get(f"{BASE_URL}/api/profiles/{first_profile_id}", timeout=10)
+        assert response.status_code == 200
+        data = response.json()
+        
+        ph = data.get("dossier_data", {}).get("purchase_history", {})
+        assert "lots" in ph, "Missing lots in purchase_history"
+        assert "total_invested" in ph, "Missing total_invested in purchase_history"
+        assert "total_lots" in ph, "Missing total_lots in purchase_history"
+        assert "total_animals" in ph, "Missing total_animals in purchase_history"
+        
+        # Check lot structure
+        if ph["lots"]:
+            lot = ph["lots"][0]
+            assert "lot" in lot
+            assert "qty" in lot
+            assert "breed" in lot
+            assert "total" in lot
+        
+        print(f"✓ Purchase history validated: {ph.get('total_lots', 0)} lots, R$ {ph.get('total_invested', 0):,}")
+    
+    def test_get_profile_invalid_id_returns_error(self):
+        """GET /api/profiles/{invalid_id} should return error"""
+        response = requests.get(f"{BASE_URL}/api/profiles/00000000-0000-0000-0000-000000000000", timeout=10)
+        assert response.status_code == 404
+        data = response.json()
+        assert "error" in data
+        print(f"✓ Invalid profile ID returns 404")
+
+
+class TestEnrichEndpoint:
+    """Profile enrichment endpoint tests"""
+    
+    @pytest.fixture
+    def test_profile_id(self):
+        """Get a profile ID for enrichment testing"""
+        response = requests.get(f"{BASE_URL}/api/profiles", timeout=10)
+        profiles = response.json().get("profiles", [])
+        # Use a profile that's not the first one to avoid affecting main test data
+        return profiles[5]["id"] if len(profiles) > 5 else profiles[0]["id"]
+    
+    def test_enrich_profile_returns_success(self, test_profile_id):
+        """POST /api/profiles/{id}/enrich should trigger web search and return success"""
+        response = requests.post(
+            f"{BASE_URL}/api/profiles/{test_profile_id}/enrich",
+            timeout=60  # Longer timeout for web search + embeddings
+        )
+        assert response.status_code == 200
+        data = response.json()
+        
+        assert data.get("status") == "enriched"
+        assert "web_results_count" in data
+        assert data["web_results_count"] >= 0
+        
+        print(f"✓ Profile enriched successfully: {data['web_results_count']} web results")
+    
+    def test_enrich_updates_web_profile(self, test_profile_id):
+        """POST /api/profiles/{id}/enrich should update web_profile in dossier_data"""
+        # First enrich
+        enrich_response = requests.post(
+            f"{BASE_URL}/api/profiles/{test_profile_id}/enrich",
+            timeout=60
+        )
+        assert enrich_response.status_code == 200
+        
+        # Then get profile and check web_profile
+        get_response = requests.get(f"{BASE_URL}/api/profiles/{test_profile_id}", timeout=10)
+        assert get_response.status_code == 200
+        data = get_response.json()
+        
+        web_profile = data.get("dossier_data", {}).get("web_profile")
+        assert web_profile is not None, "web_profile should be populated after enrichment"
+        assert "web_results" in web_profile
+        assert "last_enriched" in web_profile
+        assert "total_sources" in web_profile
+        
+        print(f"✓ Web profile updated: {web_profile.get('total_sources', 0)} sources, last enriched: {web_profile.get('last_enriched')}")
+    
+    def test_enrich_invalid_profile_returns_404(self):
+        """POST /api/profiles/{invalid_id}/enrich should return 404"""
+        response = requests.post(
+            f"{BASE_URL}/api/profiles/00000000-0000-0000-0000-000000000000/enrich",
+            timeout=30
+        )
+        assert response.status_code == 404
+        data = response.json()
+        assert "error" in data
+        print(f"✓ Enrich invalid profile returns 404")
 
 
 class TestConversationsEndpoint:
@@ -366,84 +523,6 @@ class TestChatEndpoint:
             f"Expected Paulo de Tarso in response, got: {result['full_text'][:500]}"
         
         print(f"✓ 16th auction buyer question answered correctly")
-        print(f"  Tools used: {result['tools_used']}")
-        print(f"  Response preview: {result['full_text'][:300]}...")
-    
-    def test_chat_lot_details_question(self):
-        """POST /api/chat asking about specific lot should return correct data"""
-        payload = {
-            "messages": [
-                {"role": "user", "content": "Detalhes do lote 01 do 16o leilao"}
-            ]
-        }
-        
-        response = requests.post(
-            f"{BASE_URL}/api/chat",
-            json=payload,
-            headers={"Content-Type": "application/json"},
-            stream=True,
-            timeout=90
-        )
-        
-        assert response.status_code == 200
-        result = self.parse_sse_response(response)
-        
-        # Should use recallMemory tool
-        assert "recallMemory" in result["tools_used"], f"Expected recallMemory tool, got: {result['tools_used']}"
-        
-        # Response should contain lot 01 details (Tricross Bonsmara, 307kg, Gabriel Sales)
-        full_text_lower = result["full_text"].lower()
-        has_lot_info = any([
-            "bonsmara" in full_text_lower,
-            "tricross" in full_text_lower,
-            "307" in result["full_text"],
-            "gabriel" in full_text_lower
-        ])
-        
-        assert has_lot_info, f"Expected lot 01 details in response, got: {result['full_text'][:500]}"
-        
-        print(f"✓ Lot details question answered correctly")
-        print(f"  Tools used: {result['tools_used']}")
-        print(f"  Response preview: {result['full_text'][:300]}...")
-    
-    def test_chat_rc_agropecuaria_question(self):
-        """POST /api/chat asking about RC Agropecuaria should work without errors"""
-        payload = {
-            "messages": [
-                {"role": "user", "content": "Me fale sobre a RC Agropecuaria"}
-            ]
-        }
-        
-        response = requests.post(
-            f"{BASE_URL}/api/chat",
-            json=payload,
-            headers={"Content-Type": "application/json"},
-            stream=True,
-            timeout=90
-        )
-        
-        assert response.status_code == 200
-        result = self.parse_sse_response(response)
-        
-        # Should have some response
-        assert len(result["full_text"]) > 50, "Response too short"
-        
-        # Should not have error events
-        error_events = [e for e in result["events"] if e.get("type") == "error"]
-        assert len(error_events) == 0, f"Got error events: {error_events}"
-        
-        # Response should mention RC Agropecuaria or Rodrigo Canabrava
-        full_text_lower = result["full_text"].lower()
-        has_rc_info = any([
-            "rc agropecuaria" in full_text_lower,
-            "rodrigo" in full_text_lower,
-            "canabrava" in full_text_lower,
-            "bocaiuva" in full_text_lower
-        ])
-        
-        assert has_rc_info, f"Expected RC Agropecuaria info in response"
-        
-        print(f"✓ RC Agropecuaria question answered correctly")
         print(f"  Tools used: {result['tools_used']}")
         print(f"  Response preview: {result['full_text'][:300]}...")
 

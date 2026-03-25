@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Search, TrendingUp, FileText, Brain, Send, RefreshCw, Loader2, MessageSquare, Users, ChevronLeft, ChevronRight, Trash2, Clock } from 'lucide-react';
+import { Search, TrendingUp, FileText, Brain, Send, RefreshCw, Loader2, MessageSquare, Users, ChevronLeft, ChevronRight, Trash2, Clock, ArrowLeft, Globe, MapPin, Building2, ShoppingCart, Target, Award, StickyNote } from 'lucide-react';
 import './App.css';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || '';
@@ -21,6 +21,7 @@ const SUGGESTIONS = [
   "Me fale sobre a RC Agropecuaria",
 ];
 
+/* ===== STREAM CHAT HOOK ===== */
 function useStreamChat() {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
@@ -32,19 +33,13 @@ function useStreamChat() {
   const saveConversation = useCallback(async (msgs, convId) => {
     if (msgs.length === 0) return;
     try {
-      const payload = {
-        messages: msgs.map(m => ({ role: m.role, content: m.content, tools: m.tools })),
-      };
+      const payload = { messages: msgs.map(m => ({ role: m.role, content: m.content, tools: m.tools })) };
       if (convId) payload.id = convId;
       const res = await fetch(`${BACKEND_URL}/api/conversations`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
       });
       const data = await res.json();
-      if (data.id && !convId) {
-        setConversationId(data.id);
-      }
+      if (data.id && !convId) setConversationId(data.id);
       return data.id || convId;
     } catch (e) { /* silent */ }
   }, []);
@@ -60,7 +55,6 @@ function useStreamChat() {
 
     const userMsg = { role: 'user', content: messageText, id: Date.now() };
     const assistantMsg = { role: 'assistant', content: '', tools: [], id: Date.now() + 1 };
-
     setMessages(prev => [...prev, userMsg, assistantMsg]);
     setInput('');
     setIsStreaming(true);
@@ -70,21 +64,17 @@ function useStreamChat() {
     try {
       abortRef.current = new AbortController();
       const response = await fetch(`${BACKEND_URL}/api/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: allMessages }),
-        signal: abortRef.current.signal,
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: allMessages }), signal: abortRef.current.signal,
       });
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
-      let finalMessages = [];
 
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split('\n');
         buffer = lines.pop() || '';
@@ -93,93 +83,32 @@ function useStreamChat() {
           if (!line.startsWith('data: ')) continue;
           try {
             const data = JSON.parse(line.slice(6));
-
             if (data.type === 'text') {
-              setMessages(prev => {
-                const updated = [...prev];
-                const last = updated[updated.length - 1];
-                updated[updated.length - 1] = { ...last, content: last.content + data.content };
-                finalMessages = updated;
-                return updated;
-              });
+              setMessages(prev => { const u = [...prev]; u[u.length-1] = {...u[u.length-1], content: u[u.length-1].content + data.content}; return u; });
             }
-
             if (data.type === 'tool_start') {
-              setMessages(prev => {
-                const updated = [...prev];
-                const last = updated[updated.length - 1];
-                updated[updated.length - 1] = {
-                  ...last,
-                  tools: [...(last.tools || []), { name: data.tool, args: data.args, status: 'running' }],
-                };
-                finalMessages = updated;
-                return updated;
-              });
+              setMessages(prev => { const u = [...prev]; const l = u[u.length-1]; u[u.length-1] = {...l, tools: [...(l.tools||[]), {name:data.tool, args:data.args, status:'running'}]}; return u; });
             }
-
             if (data.type === 'tool_end') {
-              setMessages(prev => {
-                const updated = [...prev];
-                const last = updated[updated.length - 1];
-                updated[updated.length - 1] = {
-                  ...last,
-                  tools: (last.tools || []).map(t =>
-                    t.name === data.tool && t.status === 'running' ? { ...t, status: 'done' } : t
-                  ),
-                };
-                finalMessages = updated;
-                return updated;
-              });
+              setMessages(prev => { const u = [...prev]; const l = u[u.length-1]; u[u.length-1] = {...l, tools: (l.tools||[]).map(t => t.name===data.tool && t.status==='running' ? {...t,status:'done'} : t)}; return u; });
             }
-
             if (data.type === 'error') {
-              setMessages(prev => {
-                const updated = [...prev];
-                const last = updated[updated.length - 1];
-                updated[updated.length - 1] = {
-                  ...last,
-                  content: last.content || `Erro: ${data.message}`,
-                  error: true,
-                };
-                finalMessages = updated;
-                return updated;
-              });
+              setMessages(prev => { const u = [...prev]; u[u.length-1] = {...u[u.length-1], content: u[u.length-1].content || `Erro: ${data.message}`, error: true}; return u; });
             }
-          } catch (e) { /* ignore parse errors */ }
+          } catch (e) { /* ignore */ }
         }
       }
-
-      // Save after streaming completes
-      setMessages(prev => {
-        debouncedSave(prev, conversationId);
-        return prev;
-      });
-
+      setMessages(prev => { debouncedSave(prev, conversationId); return prev; });
     } catch (e) {
       if (e.name !== 'AbortError') {
-        setMessages(prev => {
-          const updated = [...prev];
-          if (updated.length > 0 && updated[updated.length - 1]?.role === 'assistant') {
-            updated[updated.length - 1] = {
-              ...updated[updated.length - 1],
-              content: 'Erro de conexao. Tente novamente.',
-              error: true,
-            };
-          }
-          return updated;
-        });
+        setMessages(prev => { const u = [...prev]; if (u.length>0 && u[u.length-1]?.role==='assistant') { u[u.length-1] = {...u[u.length-1], content:'Erro de conexao. Tente novamente.', error:true}; } return u; });
       }
-    } finally {
-      setIsStreaming(false);
-    }
+    } finally { setIsStreaming(false); }
   }, [input, isStreaming, messages, conversationId, debouncedSave]);
 
   const resetChat = useCallback(() => {
     if (abortRef.current) abortRef.current.abort();
-    setMessages([]);
-    setInput('');
-    setIsStreaming(false);
-    setConversationId(null);
+    setMessages([]); setInput(''); setIsStreaming(false); setConversationId(null);
   }, []);
 
   const loadConversation = useCallback(async (convId) => {
@@ -187,8 +116,7 @@ function useStreamChat() {
       const res = await fetch(`${BACKEND_URL}/api/conversations/${convId}`);
       const data = await res.json();
       if (data.messages) {
-        const loaded = data.messages.map((m, i) => ({ ...m, id: Date.now() + i }));
-        setMessages(loaded);
+        setMessages(data.messages.map((m, i) => ({ ...m, id: Date.now() + i })));
         setConversationId(convId);
       }
     } catch (e) { /* silent */ }
@@ -197,6 +125,7 @@ function useStreamChat() {
   return { messages, input, setInput, sendMessage, isStreaming, resetChat, conversationId, loadConversation };
 }
 
+/* ===== TOOL STATUS ===== */
 function ToolStatus({ tools }) {
   if (!tools || tools.length === 0) return null;
   return (
@@ -206,11 +135,7 @@ function ToolStatus({ tools }) {
         const { Icon } = info;
         return (
           <div key={idx} className={`tool-pill ${tool.status}`} data-testid={`tool-${tool.name}-${tool.status}`}>
-            {tool.status === 'running' ? (
-              <Loader2 size={13} className="tool-spinner" />
-            ) : (
-              <Icon size={13} />
-            )}
+            {tool.status === 'running' ? <Loader2 size={13} className="tool-spinner" /> : <Icon size={13} />}
             <span>{info.label}</span>
             {tool.args?.query && <span className="tool-query">"{tool.args.query}"</span>}
             {tool.args?.buyerName && <span className="tool-query">"{tool.args.buyerName}"</span>}
@@ -223,6 +148,7 @@ function ToolStatus({ tools }) {
   );
 }
 
+/* ===== MESSAGE BUBBLE ===== */
 function MessageBubble({ message }) {
   const isUser = message.role === 'user';
   return (
@@ -230,20 +156,10 @@ function MessageBubble({ message }) {
       {!isUser && <div className="avatar">17</div>}
       <div className={`message-bubble ${isUser ? 'user-bubble' : 'assistant-bubble'} ${message.error ? 'error-bubble' : ''}`}>
         {!isUser && <ToolStatus tools={message.tools} />}
-        {isUser ? (
-          <p>{message.content}</p>
-        ) : (
+        {isUser ? <p>{message.content}</p> : (
           <div className="markdown-content">
-            {message.content ? (
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown>
-            ) : (
-              message.tools?.length === 0 && (
-                <div className="typing-indicator" style={{ margin: 0, padding: 0 }}>
-                  <div className="typing-dot" />
-                  <div className="typing-dot" />
-                  <div className="typing-dot" />
-                </div>
-              )
+            {message.content ? <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown> : (
+              message.tools?.length === 0 && <div className="typing-indicator" style={{margin:0,padding:0}}><div className="typing-dot"/><div className="typing-dot"/><div className="typing-dot"/></div>
             )}
           </div>
         )}
@@ -252,7 +168,173 @@ function MessageBubble({ message }) {
   );
 }
 
-function Sidebar({ activeTab, setActiveTab, conversations, profiles, onSelectConversation, onDeleteConversation, onNewChat, isOpen, setIsOpen, activeConvId }) {
+/* ===== DOSSIER VIEW ===== */
+function DossierView({ profile, onBack, onEnrich }) {
+  const [enriching, setEnriching] = useState(false);
+  const d = profile.dossier_data || {};
+  const id = d.identification || {};
+  const ph = d.purchase_history || {};
+  const pa = d.potential_analysis || {};
+  const ee = d.event_engagement || {};
+  const wp = d.web_profile;
+  const notes = d.notes || [];
+
+  const handleEnrich = async () => {
+    setEnriching(true);
+    await onEnrich(profile.id);
+    setEnriching(false);
+  };
+
+  const formatCurrency = (v) => `R$ ${(v || 0).toLocaleString('pt-BR')}`;
+
+  return (
+    <div className="dossier-view" data-testid="dossier-view">
+      <div className="dossier-header">
+        <button className="dossier-back" onClick={onBack} data-testid="dossier-back">
+          <ArrowLeft size={16} /> Voltar
+        </button>
+        <div className="dossier-title-area">
+          <div className="dossier-avatar">
+            {profile.full_name.split(' ').map(w => w[0]).filter(Boolean).slice(0, 2).join('').toUpperCase()}
+          </div>
+          <div>
+            <h2 className="dossier-name" data-testid="dossier-name">{profile.full_name}</h2>
+            <span className="dossier-role">{id.role || 'Comprador'}</span>
+          </div>
+        </div>
+        <button
+          className={`enrich-btn ${enriching ? 'loading' : ''}`}
+          onClick={handleEnrich}
+          disabled={enriching}
+          data-testid="enrich-btn"
+        >
+          {enriching ? <Loader2 size={14} className="spin" /> : <Globe size={14} />}
+          {enriching ? 'Pesquisando...' : 'Enriquecer com Web'}
+        </button>
+      </div>
+
+      <div className="dossier-grid">
+        {/* IDENTIFICATION */}
+        <div className="dossier-card" data-testid="card-identification">
+          <div className="card-header"><MapPin size={15} /> Identificacao</div>
+          <div className="card-body">
+            {id.location && <div className="card-row"><span className="card-label">Localizacao</span><span>{id.location}</span></div>}
+            {id.companies?.length > 0 && <div className="card-row"><span className="card-label">Empresas</span><span>{id.companies.join(', ')}</span></div>}
+            {id.farms?.length > 0 && <div className="card-row"><span className="card-label">Fazendas</span><span>{id.farms.join(', ')}</span></div>}
+            {!id.location && !id.companies?.length && !id.farms?.length && <span className="card-empty">Dados pendentes</span>}
+          </div>
+        </div>
+
+        {/* PURCHASE HISTORY */}
+        <div className="dossier-card wide" data-testid="card-purchases">
+          <div className="card-header"><ShoppingCart size={15} /> Historico de Compras — {ph.event || '16o Leilao'}</div>
+          <div className="card-body">
+            <div className="stats-row">
+              <div className="stat-box"><span className="stat-value">{formatCurrency(ph.total_invested)}</span><span className="stat-label">Total Investido</span></div>
+              <div className="stat-box"><span className="stat-value">{ph.total_lots || 0}</span><span className="stat-label">Lotes</span></div>
+              <div className="stat-box"><span className="stat-value">{ph.total_animals || 0}</span><span className="stat-label">Animais</span></div>
+              <div className="stat-box"><span className="stat-value">{formatCurrency(pa.avg_price_per_animal)}</span><span className="stat-label">Preco Medio/Animal</span></div>
+            </div>
+            {ph.preferred_breeds?.length > 0 && (
+              <div className="card-row" style={{marginTop: 10}}><span className="card-label">Racas Preferidas</span>
+                <div className="breed-tags">{ph.preferred_breeds.map((b, i) => <span key={i} className="breed-tag">{b}</span>)}</div>
+              </div>
+            )}
+            {ph.preferred_type && <div className="card-row"><span className="card-label">Tipo</span><span>{ph.preferred_type}</span></div>}
+            {ph.lots?.length > 0 && (
+              <div className="lots-table-wrap">
+                <table className="lots-table">
+                  <thead><tr><th>Lote</th><th>Qtd</th><th>Raca</th><th>Peso</th><th>Parcela</th><th>Total</th></tr></thead>
+                  <tbody>
+                    {ph.lots.map((lot, i) => (
+                      <tr key={i}>
+                        <td className="lot-num">{lot.lot}</td>
+                        <td>{lot.qty}</td>
+                        <td>{lot.breed}</td>
+                        <td>{lot.weight_kg > 0 ? `${lot.weight_kg}kg` : '-'}</td>
+                        <td>{formatCurrency(lot.price_installment)}</td>
+                        <td className="lot-total">{formatCurrency(lot.total)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* POTENTIAL ANALYSIS */}
+        <div className="dossier-card" data-testid="card-potential">
+          <div className="card-header"><Target size={15} /> Analise de Potencial</div>
+          <div className="card-body">
+            {pa.buyer_type && <div className="card-row"><span className="card-label">Tipo de Comprador</span><span>{pa.buyer_type}</span></div>}
+            {pa.growth_trend && <div className="card-row"><span className="card-label">Tendencia</span><span>{pa.growth_trend}</span></div>}
+            {pa.capacity && <div className="card-row"><span className="card-label">Capacidade</span><span>{pa.capacity}</span></div>}
+            {pa.notes && <p className="card-notes">{pa.notes}</p>}
+          </div>
+        </div>
+
+        {/* EVENT ENGAGEMENT */}
+        <div className="dossier-card" data-testid="card-engagement">
+          <div className="card-header"><Award size={15} /> Envolvimento com Evento</div>
+          <div className="card-body">
+            {ee.editions?.length > 0 && <div className="card-row"><span className="card-label">Edicoes</span><span>{ee.editions.join(', ')}</span></div>}
+            {ee.awards?.length > 0 && (
+              <div className="card-row"><span className="card-label">Premiacoes</span>
+                <div>{ee.awards.map((a, i) => <div key={i} className="award-item">{a}</div>)}</div>
+              </div>
+            )}
+            {ee.memorial && <div className="card-row"><span className="card-label">Memorial</span><span>{ee.memorial}</span></div>}
+            {ee.loyalty && <div className="card-row"><span className="card-label">Fidelidade</span><span className="loyalty-badge">{ee.loyalty}</span></div>}
+          </div>
+        </div>
+
+        {/* WEB PROFILE */}
+        <div className="dossier-card wide" data-testid="card-web">
+          <div className="card-header"><Globe size={15} /> Presenca Digital {wp && <span className="enriched-badge">{wp.total_sources} fontes</span>}</div>
+          <div className="card-body">
+            {!wp ? (
+              <div className="card-empty">
+                Clique em "Enriquecer com Web" para buscar informacoes online sobre este comprador.
+              </div>
+            ) : (
+              <>
+                {wp.web_results?.map((r, i) => (
+                  <div key={i} className="web-result">
+                    <a href={r.url} target="_blank" rel="noreferrer" className="web-result-title">{r.title}</a>
+                    <p className="web-result-content">{r.content}</p>
+                  </div>
+                ))}
+                {wp.memory_context?.length > 0 && (
+                  <div style={{marginTop:12}}>
+                    <span className="card-label" style={{marginBottom:6,display:'block'}}>Contexto Interno (Memoria)</span>
+                    {wp.memory_context.map((m, i) => (
+                      <div key={i} className="memory-item"><span className="memory-cat">{m.category}</span> {m.content}</div>
+                    ))}
+                  </div>
+                )}
+                <div className="enriched-at">Ultimo enriquecimento: {new Date(wp.last_enriched).toLocaleString('pt-BR')}</div>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* NOTES */}
+        {notes.length > 0 && (
+          <div className="dossier-card wide" data-testid="card-notes">
+            <div className="card-header"><StickyNote size={15} /> Observacoes</div>
+            <div className="card-body">
+              {notes.map((n, i) => <p key={i} className="card-notes">{n}</p>)}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ===== SIDEBAR ===== */
+function Sidebar({ activeTab, setActiveTab, conversations, profiles, onSelectConversation, onDeleteConversation, onNewChat, isOpen, setIsOpen, activeConvId, onSelectBuyer }) {
   const formatDate = (iso) => {
     const d = new Date(iso);
     const now = new Date();
@@ -262,6 +344,12 @@ function Sidebar({ activeTab, setActiveTab, conversations, profiles, onSelectCon
     return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
   };
 
+  const formatCurrency = (v) => {
+    if (v >= 1000000) return `R$ ${(v / 1000000).toFixed(1)}M`;
+    if (v >= 1000) return `R$ ${(v / 1000).toFixed(0)}K`;
+    return `R$ ${v}`;
+  };
+
   return (
     <>
       <button className="sidebar-toggle" onClick={() => setIsOpen(!isOpen)} data-testid="sidebar-toggle">
@@ -269,54 +357,33 @@ function Sidebar({ activeTab, setActiveTab, conversations, profiles, onSelectCon
       </button>
       <aside className={`sidebar ${isOpen ? 'open' : ''}`} data-testid="sidebar">
         <div className="sidebar-tabs">
-          <button
-            className={`sidebar-tab ${activeTab === 'conversations' ? 'active' : ''}`}
-            onClick={() => setActiveTab('conversations')}
-            data-testid="tab-conversations"
-          >
-            <MessageSquare size={14} />
-            <span>Conversas</span>
+          <button className={`sidebar-tab ${activeTab === 'conversations' ? 'active' : ''}`}
+            onClick={() => setActiveTab('conversations')} data-testid="tab-conversations">
+            <MessageSquare size={14} /><span>Conversas</span>
           </button>
-          <button
-            className={`sidebar-tab ${activeTab === 'buyers' ? 'active' : ''}`}
-            onClick={() => setActiveTab('buyers')}
-            data-testid="tab-buyers"
-          >
-            <Users size={14} />
-            <span>Compradores</span>
+          <button className={`sidebar-tab ${activeTab === 'buyers' ? 'active' : ''}`}
+            onClick={() => setActiveTab('buyers')} data-testid="tab-buyers">
+            <Users size={14} /><span>Compradores</span>
           </button>
         </div>
 
         {activeTab === 'conversations' && (
           <div className="sidebar-content">
             <button className="sidebar-new-btn" onClick={onNewChat} data-testid="sidebar-new-chat">
-              <RefreshCw size={13} />
-              Nova Conversa
+              <RefreshCw size={13} /> Nova Conversa
             </button>
             <div className="sidebar-list" data-testid="conversations-list">
-              {conversations.length === 0 && (
-                <div className="sidebar-empty">Nenhuma conversa salva</div>
-              )}
+              {conversations.length === 0 && <div className="sidebar-empty">Nenhuma conversa salva</div>}
               {conversations.map(c => (
-                <div
-                  key={c.id}
-                  className={`sidebar-item ${activeConvId === c.id ? 'active' : ''}`}
-                  onClick={() => onSelectConversation(c.id)}
-                  data-testid={`conversation-${c.id}`}
-                >
+                <div key={c.id} className={`sidebar-item ${activeConvId === c.id ? 'active' : ''}`}
+                  onClick={() => onSelectConversation(c.id)} data-testid={`conversation-${c.id}`}>
                   <div className="sidebar-item-content">
                     <span className="sidebar-item-title">{c.title}</span>
-                    <span className="sidebar-item-date">
-                      <Clock size={10} /> {formatDate(c.updated_at)}
-                    </span>
+                    <span className="sidebar-item-date"><Clock size={10} /> {formatDate(c.updated_at)}</span>
                   </div>
-                  <button
-                    className="sidebar-item-delete"
+                  <button className="sidebar-item-delete"
                     onClick={(e) => { e.stopPropagation(); onDeleteConversation(c.id); }}
-                    data-testid={`delete-conv-${c.id}`}
-                  >
-                    <Trash2 size={12} />
-                  </button>
+                    data-testid={`delete-conv-${c.id}`}><Trash2 size={12} /></button>
                 </div>
               ))}
             </div>
@@ -325,23 +392,20 @@ function Sidebar({ activeTab, setActiveTab, conversations, profiles, onSelectCon
 
         {activeTab === 'buyers' && (
           <div className="sidebar-content">
+            <div className="sidebar-summary" data-testid="buyers-summary">
+              <span>{profiles.length} compradores</span>
+            </div>
             <div className="sidebar-list" data-testid="buyers-list">
-              {profiles.length === 0 && (
-                <div className="sidebar-empty">
-                  Nenhum comprador pesquisado ainda.
-                  Use o chat para gerar dossies.
-                </div>
-              )}
+              {profiles.length === 0 && <div className="sidebar-empty">Nenhum comprador cadastrado.</div>}
               {profiles.map(p => (
-                <div key={p.id} className="sidebar-item buyer-item" data-testid={`buyer-${p.id}`}>
+                <div key={p.id} className="sidebar-item buyer-item" onClick={() => onSelectBuyer(p)}
+                  data-testid={`buyer-${p.id}`}>
                   <div className="buyer-avatar">
-                    {p.full_name.split(' ').map(w => w[0]).slice(0, 2).join('')}
+                    {p.full_name.split(' ').map(w => w[0]).filter(Boolean).slice(0, 2).join('').toUpperCase()}
                   </div>
                   <div className="sidebar-item-content">
                     <span className="sidebar-item-title">{p.full_name}</span>
-                    <span className="sidebar-item-date">
-                      <Clock size={10} /> {formatDate(p.last_search)}
-                    </span>
+                    <span className="sidebar-item-invested">{formatCurrency(p.total_invested || 0)}</span>
                   </div>
                 </div>
               ))}
@@ -353,87 +417,78 @@ function Sidebar({ activeTab, setActiveTab, conversations, profiles, onSelectCon
   );
 }
 
+/* ===== APP ===== */
 export default function App() {
   const { messages, input, setInput, sendMessage, isStreaming, resetChat, conversationId, loadConversation } = useStreamChat();
   const messagesEndRef = useRef(null);
-  const inputRef = useRef(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarTab, setSidebarTab] = useState('conversations');
   const [conversations, setConversations] = useState([]);
   const [profiles, setProfiles] = useState([]);
+  const [activeDossier, setActiveDossier] = useState(null);
 
   const fetchConversations = useCallback(async () => {
-    try {
-      const res = await fetch(`${BACKEND_URL}/api/conversations`);
-      const data = await res.json();
-      setConversations(data.conversations || []);
-    } catch (e) { /* silent */ }
+    try { const res = await fetch(`${BACKEND_URL}/api/conversations`); const d = await res.json(); setConversations(d.conversations || []); } catch (e) {}
   }, []);
 
   const fetchProfiles = useCallback(async () => {
-    try {
-      const res = await fetch(`${BACKEND_URL}/api/profiles`);
-      const data = await res.json();
-      setProfiles(data.profiles || []);
-    } catch (e) { /* silent */ }
+    try { const res = await fetch(`${BACKEND_URL}/api/profiles`); const d = await res.json(); setProfiles(d.profiles || []); } catch (e) {}
   }, []);
 
-  useEffect(() => {
-    fetchConversations();
-    fetchProfiles();
-  }, [fetchConversations, fetchProfiles]);
+  useEffect(() => { fetchConversations(); fetchProfiles(); }, [fetchConversations, fetchProfiles]);
 
-  // Refresh conversations list when messages change (after save)
   useEffect(() => {
     if (messages.length > 0 && !isStreaming) {
-      const timer = setTimeout(() => {
-        fetchConversations();
-        fetchProfiles();
-      }, 2500);
-      return () => clearTimeout(timer);
+      const t = setTimeout(() => { fetchConversations(); fetchProfiles(); }, 2500);
+      return () => clearTimeout(t);
     }
   }, [messages.length, isStreaming, fetchConversations, fetchProfiles]);
 
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
-
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    sendMessage();
-  };
+  useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
 
   const handleSelectConversation = (convId) => {
+    setActiveDossier(null);
     loadConversation(convId);
     if (window.innerWidth < 900) setSidebarOpen(false);
   };
 
   const handleDeleteConversation = async (convId) => {
-    try {
-      await fetch(`${BACKEND_URL}/api/conversations/${convId}`, { method: 'DELETE' });
-      setConversations(prev => prev.filter(c => c.id !== convId));
-      if (conversationId === convId) resetChat();
-    } catch (e) { /* silent */ }
+    try { await fetch(`${BACKEND_URL}/api/conversations/${convId}`, { method: 'DELETE' }); setConversations(prev => prev.filter(c => c.id !== convId)); if (conversationId === convId) resetChat(); } catch (e) {}
   };
 
-  const handleNewChat = () => {
-    resetChat();
+  const handleNewChat = () => { setActiveDossier(null); resetChat(); if (window.innerWidth < 900) setSidebarOpen(false); };
+
+  const handleSelectBuyer = async (profile) => {
+    // Fetch full profile data
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/profiles/${profile.id}`);
+      const full = await res.json();
+      setActiveDossier(full);
+    } catch (e) {
+      setActiveDossier(profile);
+    }
     if (window.innerWidth < 900) setSidebarOpen(false);
+  };
+
+  const handleEnrich = async (profileId) => {
+    try {
+      await fetch(`${BACKEND_URL}/api/profiles/${profileId}/enrich`, { method: 'POST' });
+      const res = await fetch(`${BACKEND_URL}/api/profiles/${profileId}`);
+      const updated = await res.json();
+      setActiveDossier(updated);
+      fetchProfiles();
+    } catch (e) { /* silent */ }
   };
 
   return (
     <div className="app-layout" data-testid="app-layout">
       <Sidebar
-        activeTab={sidebarTab}
-        setActiveTab={setSidebarTab}
-        conversations={conversations}
-        profiles={profiles}
+        activeTab={sidebarTab} setActiveTab={setSidebarTab}
+        conversations={conversations} profiles={profiles}
         onSelectConversation={handleSelectConversation}
         onDeleteConversation={handleDeleteConversation}
-        onNewChat={handleNewChat}
-        isOpen={sidebarOpen}
-        setIsOpen={setSidebarOpen}
-        activeConvId={conversationId}
+        onNewChat={handleNewChat} isOpen={sidebarOpen} setIsOpen={setSidebarOpen}
+        activeConvId={conversationId} onSelectBuyer={handleSelectBuyer}
       />
 
       <div className={`app-container ${sidebarOpen ? 'sidebar-active' : ''}`}>
@@ -450,64 +505,58 @@ export default function App() {
             <span>5.000 Animais</span>
           </div>
           <button className="new-chat-btn" onClick={handleNewChat} data-testid="new-chat-btn">
-            <RefreshCw size={13} />
-            <span>Nova Conversa</span>
+            <RefreshCw size={13} /><span>Nova Conversa</span>
           </button>
         </header>
 
-        <main className="chat-area" data-testid="chat-area">
-          {messages.length === 0 ? (
-            <div className="welcome-screen" data-testid="welcome-screen">
-              <div className="welcome-icon">17</div>
-              <h2 className="welcome-title">Agente 17 - Inteligencia de Mercado</h2>
-              <p className="welcome-text">
-                Sou seu analista de inteligencia para o 17o Mega Leilao Qualidade Total.
-                Posso pesquisar perfis de compradores, analisar o mercado e muito mais.
-              </p>
-              <div className="suggestion-chips" data-testid="suggestion-chips">
-                {SUGGESTIONS.map((s, i) => (
-                  <button key={i} className="chip" onClick={() => sendMessage(s)} data-testid={`suggestion-${i}`}>
-                    {s}
-                  </button>
-                ))}
+        {activeDossier ? (
+          <DossierView
+            profile={activeDossier}
+            onBack={() => setActiveDossier(null)}
+            onEnrich={handleEnrich}
+          />
+        ) : (
+          <>
+            <main className="chat-area" data-testid="chat-area">
+              {messages.length === 0 ? (
+                <div className="welcome-screen" data-testid="welcome-screen">
+                  <div className="welcome-icon">17</div>
+                  <h2 className="welcome-title">Agente 17 - Inteligencia de Mercado</h2>
+                  <p className="welcome-text">
+                    Sou seu analista de inteligencia para o 17o Mega Leilao Qualidade Total.
+                    Posso pesquisar perfis de compradores, analisar o mercado e muito mais.
+                  </p>
+                  <div className="suggestion-chips" data-testid="suggestion-chips">
+                    {SUGGESTIONS.map((s, i) => (
+                      <button key={i} className="chip" onClick={() => sendMessage(s)} data-testid={`suggestion-${i}`}>{s}</button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="messages-list" data-testid="messages-list">
+                  {messages.map((m) => <MessageBubble key={m.id} message={m} />)}
+                  <div ref={messagesEndRef} />
+                </div>
+              )}
+            </main>
+
+            <div className="input-area" data-testid="input-area">
+              <form onSubmit={(e) => { e.preventDefault(); sendMessage(); }} className="input-form" data-testid="chat-form">
+                <input value={input} onChange={(e) => setInput(e.target.value)}
+                  placeholder="Pergunte sobre o leilao, mercado, compradores..."
+                  className="chat-input" disabled={isStreaming} data-testid="chat-input" />
+                <button type="submit" disabled={isStreaming || !input.trim()} className="send-btn" data-testid="send-btn">
+                  {isStreaming ? <Loader2 size={18} className="spin" /> : <Send size={18} />}
+                </button>
+              </form>
+              <div className="input-footer">
+                <span className="status-text" data-testid="status-text">
+                  Agente 17 - {isStreaming ? 'Processando...' : 'Pronto'}
+                </span>
               </div>
             </div>
-          ) : (
-            <div className="messages-list" data-testid="messages-list">
-              {messages.map((m) => (
-                <MessageBubble key={m.id} message={m} />
-              ))}
-              <div ref={messagesEndRef} />
-            </div>
-          )}
-        </main>
-
-        <div className="input-area" data-testid="input-area">
-          <form onSubmit={handleSubmit} className="input-form" data-testid="chat-form">
-            <input
-              ref={inputRef}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="Pergunte sobre o leilao, mercado, compradores..."
-              className="chat-input"
-              disabled={isStreaming}
-              data-testid="chat-input"
-            />
-            <button
-              type="submit"
-              disabled={isStreaming || !input.trim()}
-              className="send-btn"
-              data-testid="send-btn"
-            >
-              {isStreaming ? <Loader2 size={18} className="spin" /> : <Send size={18} />}
-            </button>
-          </form>
-          <div className="input-footer">
-            <span className="status-text" data-testid="status-text">
-              Agente 17 - {isStreaming ? 'Processando...' : 'Pronto'}
-            </span>
-          </div>
-        </div>
+          </>
+        )}
 
         <footer className="app-footer" data-testid="app-footer">
           RC Agropecuaria - Qualidade Total - Bocaiuva - MG
