@@ -70,13 +70,22 @@ Voce tem acesso a ferramentas poderosas:
 ## Instrucoes
 - Responda SEMPRE em Portugues do Brasil
 - Use as ferramentas proativamente quando o contexto exigir
-- SEMPRE use recallMemory antes de responder perguntas sobre o 16o leilao, compradores, lotes, resultados ou historico
+- SEMPRE use recallMemory antes de responder perguntas sobre leiloes, compradores, lotes, resultados ou historico
 - Ao usar recallMemory, faca buscas especificas. Ex: para perguntas sobre lotes, busque "resultados lotes leilao". Para compradores, busque pelo nome ou "compradores leilao"
 - Para perguntas sobre mercado atual, use getMarketTrends
 - Quando mencionarem um nome de comprador/pecuarista, considere gerar um dossie com generateBuyerDossier
-- Salve informacoes importantes sobre compradores e interacoes com saveMemory
-- Quando o usuario fornecer novas informacoes sobre um comprador (via arquivo ou conversa), use updateBuyerDossier para atualizar o dossie dele
-- Quando receber um arquivo com dados, analise o conteudo, salve na memoria, e atualize os dossies dos compradores mencionados
+
+## REGRAS CRITICAS PARA PROCESSAMENTO DE ARQUIVOS E DADOS
+- Quando receber um arquivo ou dados com informacoes de compradores, voce DEVE:
+  1. Primeiro, salvar o conteudo completo na memoria com saveMemory
+  2. Para CADA comprador mencionado nos dados, usar updateBuyerDossier com TODAS as informacoes disponiveis
+  3. A ferramenta updateBuyerDossier CRIA automaticamente novos perfis para compradores que nao existem
+  4. NAO pule nenhum comprador. Processe TODOS os nomes encontrados nos dados
+  5. Inclua o maximo de detalhes: nome, empresa, fazenda, localizacao, lotes, valores, quantidades, racas
+  6. Para cada comprador, preencha tambem companies, farms, location e role quando disponivel
+- NUNCA diga que nao pode criar perfis para novos compradores. Use updateBuyerDossier que cria automaticamente
+- Ao processar dados de leilao, identifique TODOS os compradores e chame updateBuyerDossier para CADA um
+
 - Seja profissional mas caloroso, como um consultor premium
 - Formate respostas com markdown quando apropriado (negrito, listas, tabelas)
 - Quando apresentar dados de mercado, organize em tabelas
@@ -160,13 +169,17 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "updateBuyerDossier",
-            "description": "Atualiza o dossie de um comprador existente com novas informacoes. Use quando o usuario fornecer dados novos sobre um comprador (via arquivo, conversa, etc). Adiciona notas e atualiza secoes do dossie.",
+            "description": "Cria ou atualiza o dossie de um comprador. Se o comprador ja existe, atualiza com novas informacoes. Se NAO existe, cria um novo perfil automaticamente. SEMPRE use esta ferramenta para cada comprador mencionado em documentos ou dados fornecidos pelo usuario.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "buyerName": {"type": "string", "description": "Nome completo do comprador a ser atualizado"},
-                    "newInfo": {"type": "string", "description": "Novas informacoes a serem adicionadas ao dossie"},
-                    "section": {"type": "string", "description": "Secao a atualizar: notes, identification, potential_analysis, event_engagement"}
+                    "buyerName": {"type": "string", "description": "Nome completo do comprador"},
+                    "newInfo": {"type": "string", "description": "Todas as informacoes disponiveis sobre o comprador: compras, lotes, valores, fazendas, empresas, localizacao, etc. Inclua o MAXIMO de detalhes possiveis."},
+                    "section": {"type": "string", "description": "Secao principal: notes, identification, purchase_history, potential_analysis, event_engagement"},
+                    "companies": {"type": "string", "description": "Empresas do comprador, separadas por virgula (opcional)"},
+                    "farms": {"type": "string", "description": "Fazendas do comprador, separadas por virgula (opcional)"},
+                    "location": {"type": "string", "description": "Localizacao/cidade do comprador (opcional)"},
+                    "role": {"type": "string", "description": "Funcao/descricao do comprador (opcional)"}
                 },
                 "required": ["buyerName", "newInfo"]
             }
@@ -390,8 +403,8 @@ async def tool_recall_memory(query):
         return json.dumps({"status": "error", "message": str(e), "results": []})
 
 
-async def tool_update_buyer_dossier(buyer_name, new_info, section="notes"):
-    """Update an existing buyer's dossier with new information"""
+async def tool_update_buyer_dossier(buyer_name, new_info, section="notes", companies="", farms="", location="", role=""):
+    """Create or update a buyer's dossier with new information"""
     if not db_pool:
         return json.dumps({"status": "error", "message": "Database nao disponivel"})
     try:
@@ -400,29 +413,124 @@ async def tool_update_buyer_dossier(buyer_name, new_info, section="notes"):
                 "SELECT id, dossier_data FROM buyer_profiles WHERE LOWER(full_name) LIKE $1",
                 f"%{buyer_name.lower()}%"
             )
-            if not row:
-                return json.dumps({"status": "not_found", "message": f"Comprador '{buyer_name}' nao encontrado no banco"})
 
-            dossier = json.loads(row["dossier_data"]) if row["dossier_data"] else {}
+            today = datetime.now(timezone.utc).strftime('%d/%m/%Y')
 
-            if section == "notes" or section not in dossier:
+            if row:
+                # UPDATE existing buyer
+                dossier = json.loads(row["dossier_data"]) if row["dossier_data"] else {}
+
+                # Always add to notes
                 notes = dossier.get("notes", [])
-                notes.append(f"[{datetime.now(timezone.utc).strftime('%d/%m/%Y')}] {new_info}")
+                notes.append(f"[{today}] {new_info}")
                 dossier["notes"] = notes
-            else:
-                existing = dossier.get(section, {})
-                if isinstance(existing, dict):
-                    existing["updated_info"] = existing.get("updated_info", [])
-                    existing["updated_info"].append(f"[{datetime.now(timezone.utc).strftime('%d/%m/%Y')}] {new_info}")
-                    dossier[section] = existing
 
-            await conn.execute(
-                "UPDATE buyer_profiles SET dossier_data = $1::jsonb, last_search = NOW() WHERE id = $2",
-                json.dumps(dossier), str(row["id"])
-            )
-        return json.dumps({"status": "updated", "buyer": buyer_name, "section": section, "info_added": new_info[:100]}, ensure_ascii=False)
+                # Update identification if provided
+                if companies or farms or location or role:
+                    ident = dossier.get("identification", {})
+                    if companies:
+                        existing_companies = ident.get("companies", [])
+                        for c in companies.split(","):
+                            c = c.strip()
+                            if c and c not in existing_companies:
+                                existing_companies.append(c)
+                        ident["companies"] = existing_companies
+                    if farms:
+                        existing_farms = ident.get("farms", [])
+                        for f in farms.split(","):
+                            f = f.strip()
+                            if f and f not in existing_farms:
+                                existing_farms.append(f)
+                        ident["farms"] = existing_farms
+                    if location:
+                        ident["location"] = location
+                    if role:
+                        ident["role"] = role
+                    dossier["identification"] = ident
+
+                # Update specific section if specified
+                if section and section != "notes" and section in dossier:
+                    existing = dossier[section]
+                    if isinstance(existing, dict):
+                        updates = existing.get("updated_info", [])
+                        updates.append(f"[{today}] {new_info}")
+                        existing["updated_info"] = updates
+                        dossier[section] = existing
+
+                await conn.execute(
+                    "UPDATE buyer_profiles SET dossier_data = $1::jsonb, last_search = NOW() WHERE id = $2",
+                    json.dumps(dossier), str(row["id"])
+                )
+                return json.dumps({"status": "updated", "buyer": buyer_name, "info_added": new_info[:200]}, ensure_ascii=False)
+
+            else:
+                # CREATE new buyer automatically
+                companies_list = [c.strip() for c in companies.split(",") if c.strip()] if companies else []
+                farms_list = [f.strip() for f in farms.split(",") if f.strip()] if farms else []
+
+                new_dossier = {
+                    "identification": {
+                        "companies": companies_list,
+                        "farms": farms_list,
+                        "location": location or "",
+                        "role": role or "Comprador"
+                    },
+                    "purchase_history": {
+                        "event": "",
+                        "total_invested": 0,
+                        "total_lots": 0,
+                        "total_animals": 0,
+                        "preferred_breeds": [],
+                        "preferred_type": "",
+                        "lots": []
+                    },
+                    "potential_analysis": {
+                        "buyer_type": "",
+                        "growth_trend": "",
+                        "capacity": "",
+                        "avg_price_per_animal": 0,
+                        "notes": ""
+                    },
+                    "event_engagement": {
+                        "editions": [],
+                        "awards": [],
+                        "memorial": "",
+                        "loyalty": "Novo"
+                    },
+                    "web_profile": None,
+                    "notes": [f"[{today}] PERFIL CRIADO AUTOMATICAMENTE", f"[{today}] {new_info}"]
+                }
+
+                await conn.execute("""
+                    INSERT INTO buyer_profiles (full_name, dossier_data, last_search)
+                    VALUES ($1, $2::jsonb, NOW())
+                """, buyer_name, json.dumps(new_dossier))
+
+                # Also save to memory for RAG
+                try:
+                    memory_content = f"Novo comprador cadastrado: {buyer_name}. {new_info}"
+                    embedding_resp = await openai_client.embeddings.create(
+                        model="text-embedding-3-small", input=memory_content
+                    )
+                    emb = embedding_resp.data[0].embedding
+                    emb_str = "[" + ",".join(str(x) for x in emb) + "]"
+                    await conn.execute("""
+                        INSERT INTO auction_memories (content, embedding, category, metadata)
+                        VALUES ($1, $2::vector, $3, $4::jsonb)
+                    """, memory_content, emb_str, "buyer_info",
+                        json.dumps({"buyer_name": buyer_name, "created_at": today}))
+                except Exception as mem_err:
+                    logger.error(f"Memory save for new buyer error: {mem_err}")
+
+                return json.dumps({
+                    "status": "created",
+                    "buyer": buyer_name,
+                    "message": f"Novo perfil criado automaticamente para {buyer_name}",
+                    "info_added": new_info[:200]
+                }, ensure_ascii=False)
+
     except Exception as e:
-        logger.error(f"Update buyer dossier error: {e}")
+        logger.error(f"Update/create buyer dossier error: {e}")
         return json.dumps({"status": "error", "message": str(e)})
 
 
@@ -438,7 +546,14 @@ async def execute_tool(tool_name, args):
     elif tool_name == "recallMemory":
         return await tool_recall_memory(args["query"])
     elif tool_name == "updateBuyerDossier":
-        return await tool_update_buyer_dossier(args["buyerName"], args["newInfo"], args.get("section", "notes"))
+        return await tool_update_buyer_dossier(
+            args["buyerName"], args["newInfo"],
+            args.get("section", "notes"),
+            args.get("companies", ""),
+            args.get("farms", ""),
+            args.get("location", ""),
+            args.get("role", "")
+        )
     else:
         return json.dumps({"error": f"Ferramenta desconhecida: {tool_name}"})
 
