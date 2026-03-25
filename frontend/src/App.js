@@ -275,12 +275,17 @@ function DossierView({ profile, onBack, onEnrich }) {
         <div className="dossier-card" data-testid="card-identity">
           <div className="card-header"><MapPin size={15} /> Identidade Consolidada</div>
           <div className="card-body">
+            {identity.buyer_type && identity.buyer_type !== 'pessoa' && (
+              <div className="card-row"><span className="card-label">Tipo</span><span className="buyer-type-badge">{identity.buyer_type === 'fazenda' ? 'Fazenda/Propriedade' : 'Empresa Agropecuaria'}</span></div>
+            )}
             {identity.aliases?.length > 0 && <div className="card-row"><span className="card-label">Aliases</span><span>{identity.aliases.join(', ')}</span></div>}
             {identity.city && <div className="card-row"><span className="card-label">Cidade</span><span>{identity.city}{identity.state ? ` - ${identity.state}` : ''}</span></div>}
             {identity.companies?.length > 0 && <div className="card-row"><span className="card-label">Empresas</span><span>{identity.companies.join(', ')}</span></div>}
             {identity.farms?.length > 0 && <div className="card-row"><span className="card-label">Fazendas</span><span>{identity.farms.join(', ')}</span></div>}
+            {identity.destination_farms?.length > 0 && <div className="card-row"><span className="card-label">Fazendas Destino</span><span>{identity.destination_farms.join(', ')}</span></div>}
             {identity.economic_group && <div className="card-row"><span className="card-label">Grupo</span><span>{identity.economic_group}</span></div>}
-            {!identity.city && !identity.companies?.length && !identity.farms?.length && <span className="card-empty">Dados pendentes de enriquecimento</span>}
+            {identity.owner_name && <div className="card-row"><span className="card-label">Proprietario</span><span>{identity.owner_name}</span></div>}
+            {!identity.city && !identity.companies?.length && !identity.farms?.length && !identity.destination_farms?.length && <span className="card-empty">Dados pendentes de enriquecimento</span>}
           </div>
         </div>
 
@@ -330,13 +335,18 @@ function DossierView({ profile, onBack, onEnrich }) {
                 {currentEd.lots?.length > 0 && (
                   <div className="lots-table-wrap">
                     <table className="lots-table">
-                      <thead><tr><th>Lote</th><th>Qtd</th><th>Raca</th><th>Peso</th><th>Parcela</th><th>Total</th></tr></thead>
+                      <thead><tr><th>Lote</th><th>Qtd</th><th>Raca</th><th>Sexo</th><th>Peso @</th><th>R$/@</th><th>Total</th><th>Origem</th></tr></thead>
                       <tbody>
                         {currentEd.lots.map((lot, i) => (
                           <tr key={i}>
-                            <td className="lot-num">{lot.lot}</td><td>{lot.qty}</td><td>{lot.breed}</td>
-                            <td>{lot.weight_kg > 0 ? `${lot.weight_kg}kg` : '-'}</td>
-                            <td>{fmt(lot.price_installment)}</td><td className="lot-total">{fmt(lot.total)}</td>
+                            <td className="lot-num">{lot.lot_number || lot.lot}</td>
+                            <td>{lot.quantity || lot.qty}</td>
+                            <td>{lot.breed}</td>
+                            <td>{lot.sex || '-'}</td>
+                            <td>{lot.weight_at ? `${lot.weight_at}@` : (lot.weight_kg > 0 ? `${lot.weight_kg}kg` : '-')}</td>
+                            <td>{lot.price_per_at ? fmt(lot.price_per_at) : (lot.price_installment ? fmt(lot.price_installment) : '-')}</td>
+                            <td className="lot-total">{fmt(lot.total_value || lot.total)}</td>
+                            <td className="lot-origin">{lot.origin_farm || '-'}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -486,10 +496,12 @@ function Sidebar({ activeTab, setActiveTab, conversations, profiles, onSelectCon
             </div>
             <div className="sidebar-list" data-testid="buyers-list">
               {profiles.length === 0 && <div className="sidebar-empty">Nenhum comprador cadastrado.</div>}
-              {profiles.map(p => (
+              {profiles.map(p => {
+                const btype = p.dossier_data?.identity?.buyer_type;
+                return (
                 <div key={p.id} className="sidebar-item buyer-item" onClick={() => onSelectBuyer(p)}
                   data-testid={`buyer-${p.id}`}>
-                  <div className="buyer-avatar">
+                  <div className={`buyer-avatar ${btype === 'fazenda' ? 'buyer-avatar-farm' : btype === 'empresa' ? 'buyer-avatar-company' : ''}`}>
                     {p.full_name.split(' ').map(w => w[0]).filter(Boolean).slice(0, 2).join('').toUpperCase()}
                   </div>
                   <div className="sidebar-item-content">
@@ -500,7 +512,8 @@ function Sidebar({ activeTab, setActiveTab, conversations, profiles, onSelectCon
                     </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}

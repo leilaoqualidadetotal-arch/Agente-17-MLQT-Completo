@@ -1,0 +1,91 @@
+{
+  "summary": "Completed comprehensive testing of database cleanup and data model updates (Iteration 8). All 14 backend tests passed (100%). All frontend tests passed. Database cleanup successful: 34 profiles (down from 43), no duplicates, buyer_type field working correctly, 14th edition lot data with detailed fields.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "passed_tests": [
+    "GET /api/profiles returns 34 buyers (cleanup successful)",
+    "All 34 profiles have buyer_type field (pessoa, fazenda, or empresa)",
+    "Faz. Agropecuária Mariana has buyer_type='fazenda'",
+    "Atlas Agropecuaria has buyer_type='empresa'",
+    "No farm names as buyer profiles (Villa Canabrava, Terra Nova, Olhos D'Água, Jequitaí removed)",
+    "No duplicate Paulo de Tarso profiles",
+    "No duplicate Hugo profiles",
+    "Diego Mauricio has 7 lots in edition 14 with R$1,165,500 total",
+    "Faz. Agropecuária Mariana has 4 lots in edition 14 with R$1,012,750 total",
+    "14th edition lots have detailed data: lot_number, quantity, breed, sex, weight_at, price_per_at, total_value, origin_farm",
+    "Jaques Rodrigues has 'Pecuaria Retiro Velho' as alias",
+    "Jaques Rodrigues has edition 14 data merged",
+    "PDF export returns valid PDF",
+    "Login works with rodrigo@rcagropecuaria.com / qualidade2025",
+    "GET /api/health returns ok with db_connected: true",
+    "Frontend sidebar shows 34 compradores",
+    "Frontend buyer avatars have different shapes (circle for pessoa, rounded for fazenda, square for empresa)",
+    "Frontend dossier view shows lots table with columns: Lote, Qtd, Raca, Sexo, Peso @, R$/@, Total, Origem",
+    "Frontend identity card shows 'Tipo' badge for fazenda/empresa buyers (Fazenda/Propriedade, Empresa Agropecuaria)"
+  ],
+  "test_report_links": [
+    "/app/backend/tests/test_cleanup_iteration8.py",
+    "/app/test_reports/pytest/pytest_cleanup_iteration8.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [],
+  "updated_files": [
+    "/app/backend/tests/test_cleanup_iteration8.py"
+  ],
+  "success_rate": {
+    "backend": "100% (14/14 tests passed)",
+    "frontend": "100% (all UI components and interactions working)"
+  },
+  "test_credentials": {
+    "existing_user": "rodrigo@rcagropecuaria.com / qualidade2025"
+  },
+  "seed_data_creation": "No new seed data created - tested existing cleaned data",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Database cleanup completed successfully. 34 profiles exist (down from 43). New buyer_type field working: pessoa (29), fazenda (1 - Faz. Agropecuária Mariana), empresa (4 - Atlas Agropecuaria, Jaques Rodrigues, Junco Agropastoril, G & O Agronegocios). 14th edition lots have detailed data with lot_number, quantity, breed, sex, weight_at, price_per_at, total_value, origin_farm. Frontend avatar shapes differentiate buyer types: circle (pessoa), rounded green (fazenda), square blue (empresa). Dossier view shows lots table with all required columns including Origem (origin_farm).",
+  "verified_features": {
+    "database_cleanup": {
+      "profiles_count": 34,
+      "removed_duplicates": ["Villa Canabrava", "Terra Nova", "Olhos D'Água", "Jequitaí", "duplicate Paulo de Tarso", "duplicate Jose Otavio", "duplicate Hugo"],
+      "profiles_rebuilt": 18
+    },
+    "buyer_type_field": {
+      "pessoa_count": 29,
+      "fazenda_count": 1,
+      "empresa_count": 4,
+      "fazenda_profiles": ["Faz. Agropecuária Mariana"],
+      "empresa_profiles": ["Atlas Agropecuaria", "Jaques Rodrigues", "Junco Agropastoril", "G & O Agronegocios"]
+    },
+    "edition_14_lot_data": {
+      "diego_mauricio": {
+        "lots": 7,
+        "total_invested": 1165500,
+        "lot_fields": ["lot_number", "quantity", "breed", "sex", "weight_at", "price_per_at", "total_value", "origin_farm"]
+      },
+      "faz_mariana": {
+        "lots": 4,
+        "total_invested": 1012750
+      }
+    },
+    "jaques_rodrigues": {
+      "aliases": ["Pecuaria Retiro Velho"],
+      "editions_participated": [14, 16]
+    },
+    "frontend_components": {
+      "avatar_shapes": {
+        "pessoa": "circle (gold background)",
+        "fazenda": "rounded (green background)",
+        "empresa": "square (blue background)"
+      },
+      "lots_table_columns": ["Lote", "Qtd", "Raca", "Sexo", "Peso @", "R$/@", "Total", "Origem"],
+      "buyer_type_badge": "Shows 'Fazenda/Propriedade' or 'Empresa Agropecuaria' for non-pessoa buyers"
+    }
+  }
+}
