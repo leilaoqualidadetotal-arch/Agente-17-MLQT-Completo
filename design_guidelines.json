@@ -1,0 +1,131 @@
+{
+  "project_context": {
+    "framework": "Next.js 14+ (App Router)",
+    "styling": "Tailwind CSS",
+    "icons": "Lucide React + Phosphor Icons",
+    "theme_strategy": "Luxury Cattle Auction (Dark Mode Only)",
+    "primary_color": "#0d2210",
+    "accent_color": "#c9a84c"
+  },
+  "setup_instructions": {
+    "critical_missing_dependencies": [
+      "tailwindcss",
+      "postcss",
+      "autoprefixer",
+      "clsx",
+      "tailwind-merge",
+      "lucide-react",
+      "@phosphor-icons/react",
+      "framer-motion",
+      "sonner",
+      "recharts"
+    ],
+    "action_required": "Main agent MUST initialize Tailwind CSS and install these dependencies immediately. The current repository is a bare Next.js app without styling infrastructure."
+  },
+  "typography": {
+    "headings": {
+      "family": "Georgia, serif",
+      "weights": ["400", "700"],
+      "usage": "All section titles, hero headers, and dossier names.",
+      "letter_spacing": "tracking-tight"
+    },
+    "body": {
+      "family": "Inter, sans-serif",
+      "weights": ["300", "400", "500"],
+      "usage": "Chat messages, data tables, buttons, and inputs.",
+      "className": "antialiased"
+    }
+  },
+  "colors": {
+    "background": {
+      "default": "#0d2210",
+      "paper": "#08160a",
+      "card": "rgba(13, 34, 16, 0.6)",
+      "overlay": "rgba(0, 0, 0, 0.7)"
+    },
+    "text": {
+      "primary": "#f0fdf4",
+      "secondary": "#a8bfae",
+      "muted": "#526656",
+      "gold": "#c9a84c"
+    },
+    "border": {
+      "subtle": "rgba(201, 168, 76, 0.2)",
+      "strong": "rgba(201, 168, 76, 0.5)"
+    },
+    "status": {
+      "success": "#2e7d32",
+      "warning": "#f57f17",
+      "error": "#c62828",
+      "info": "#0277bd"
+    }
+  },
+  "visual_enhancers": {
+    "glassmorphism": {
+      "default": "backdrop-blur-md bg-[#0d2210]/70 border border-[#c9a84c]/20",
+      "heavy": "backdrop-blur-xl bg-[#08160a]/80 border border-[#c9a84c]/30"
+    },
+    "shadows": {
+      "gold_glow": "0 0 15px rgba(201, 168, 76, 0.15)",
+      "depth": "0 10px 30px -10px rgba(0, 0, 0, 0.5)"
+    },
+    "gradients": {
+      "gold_linear": "linear-gradient(135deg, #c9a84c 0%, #a08435 100%)",
+      "green_vignette": "radial-gradient(circle, transparent 0%, #0d2210 100%)"
+    }
+  },
+  "layout_strategies": {
+    "chat_interface": {
+      "structure": "Fixed sidebar (history) + Main Chat Area + Right Panel (Dossier/Market Data)",
+      "mobile": "Collapsible Sidebar and Drawer for Right Panel"
+    },
+    "bento_grid": {
+      "usage": "Market Intelligence Dashboard",
+      "gap": "gap-4",
+      "className": "grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4"
+    }
+  },
+  "components": {
+    "buttons": {
+      "primary": "bg-[#c9a84c] text-[#0d2210] hover:bg-[#e0c060] font-serif font-bold uppercase tracking-widest px-6 py-3 rounded-sm transition-all shadow-[0_0_10px_rgba(201,168,76,0.2)]",
+      "secondary": "border border-[#c9a84c]/50 text-[#c9a84c] hover:bg-[#c9a84c]/10 font-sans tracking-wide px-4 py-2 rounded-sm"
+    },
+    "inputs": {
+      "chat_box": "bg-[#08160a] border border-[#c9a84c]/30 text-white placeholder:text-white/30 focus:border-[#c9a84c] focus:ring-1 focus:ring-[#c9a84c] rounded-none p-4 font-sans",
+      "standard": "bg-transparent border-b border-[#c9a84c]/50 text-white focus:border-[#c9a84c] outline-none transition-colors"
+    },
+    "cards": {
+      "dossier": "bg-[#08160a] border-l-2 border-[#c9a84c] p-6 shadow-xl relative overflow-hidden",
+      "tool_status": "flex items-center gap-3 p-3 rounded bg-[#c9a84c]/10 border border-[#c9a84c]/20 text-[#c9a84c] text-sm font-mono animate-pulse"
+    }
+  },
+  "image_assets": {
+    "hero_backgrounds": [
+      {
+        "url": "https://images.pexels.com/photos/31066018/pexels-photo-31066018.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+        "alt": "Elegant auction scene black and white",
+        "usage": "Login screen background or subtle chat texture overlay"
+      },
+      {
+        "url": "https://images.pexels.com/photos/10823067/pexels-photo-10823067.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+        "alt": "Nelore cattle group",
+        "usage": "Market Trends header background"
+      }
+    ],
+    "conceptual": [
+      {
+        "url": "https://images.unsplash.com/photo-1554145707-80e42bdaaa4a?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzNzl8MHwxfHNlYXJjaHwxfHxwcmVtaXVtJTIwbmVsb3JlJTIwY2F0dGxlJTIwcmFuY2glMjBsdXh1cnl8ZW58MHx8fHwxNzc0NDAyMTA2fDA&ixlib=rb-4.1.0&q=85",
+        "alt": "Man riding white cattle",
+        "usage": "User profile placeholder or 'Rancher' persona avatar"
+      }
+    ]
+  },
+  "universal_guidelines": [
+    "NEVER use gradients on text. It looks cheap.",
+    "ALWAYS use 'Georgia' font for headings to maintain the requested premium aesthetic.",
+    "Tool invocations must be visible. Use specific animations for 'Searching', 'Analyzing', 'Calculating'.",
+    "Data tables must be dense but legible. Use alternating row colors with very low opacity (e.g., bg-white/5).",
+    "The chat interface should feel like a 'command center'.",
+    "Use data-testid attributes on all interactive elements."
+  ]
+}
