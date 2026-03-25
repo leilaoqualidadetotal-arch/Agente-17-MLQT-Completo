@@ -14,7 +14,8 @@ from dotenv import load_dotenv
 import openai
 from tavily import AsyncTavilyClient
 import httpx
-import asyncpg
+from motor.motor_asyncio import AsyncIOMotorClient
+import numpy as np
 import pdfplumber
 import openpyxl
 from docx import Document as DocxDocument
@@ -37,7 +38,8 @@ logger = logging.getLogger(__name__)
 
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY")
 TAVILY_API_KEY = os.environ.get("TAVILY_API_KEY")
-DATABASE_URL = os.environ.get("DATABASE_URL")
+MONGO_URL = os.environ.get("MONGO_URL")
+DB_NAME = os.environ.get("DB_NAME")
 JWT_SECRET = os.environ.get("JWT_SECRET")
 TWILIO_ACCOUNT_SID = os.environ.get("TWILIO_ACCOUNT_SID")
 TWILIO_AUTH_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN")
@@ -102,7 +104,8 @@ Voce esta conversando com um convidado especial do leilao via WhatsApp. Sua miss
 Profissional mas caloroso, como um assessor de alto nivel que conhece profundamente o mercado pecuario.
 """
 
-db_pool = None
+db = None  # MongoDB database reference
+mongo_client = None
 
 SYSTEM_PROMPT = """Voce e o **Agente 17 MLQT — Guardiao da Qualidade Total**, o analista de inteligencia de mercado do 17o Mega Leilao Qualidade Total da RC Agropecuaria.
 
@@ -394,70 +397,33 @@ TOOLS = [
 
 
 async def setup_database():
-    global db_pool
-    if not DATABASE_URL:
-        logger.warning("DATABASE_URL not set, skipping database setup")
+    global db, mongo_client
+
+def cosine_similarity(a, b):
+    """Calculate cosine similarity between two vectors"""
+    a = np.array(a, dtype=np.float32)
+    b = np.array(b, dtype=np.float32)
+    dot = np.dot(a, b)
+    norm = np.linalg.norm(a) * np.linalg.norm(b)
+    return float(dot / norm) if norm > 0 else 0.0
+
+async def setup_database():
+    if not MONGO_URL:
+        logger.warning("MONGO_URL not set, skipping database setup")
         return
     try:
-        db_pool = await asyncpg.create_pool(dsn=DATABASE_URL, min_size=1, max_size=5)
-        async with db_pool.acquire() as conn:
-            await conn.execute("CREATE EXTENSION IF NOT EXISTS vector;")
-            await conn.execute("""
-                CREATE TABLE IF NOT EXISTS auction_memories (
-                    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                    content TEXT NOT NULL,
-                    embedding vector(1536),
-                    metadata JSONB DEFAULT '{}',
-                    category TEXT DEFAULT 'general',
-                    created_at TIMESTAMPTZ DEFAULT NOW()
-                );
-            """)
-            await conn.execute("""
-                CREATE TABLE IF NOT EXISTS buyer_profiles (
-                    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                    full_name TEXT NOT NULL UNIQUE,
-                    dossier_data JSONB DEFAULT '{}',
-                    last_search TIMESTAMPTZ DEFAULT NOW(),
-                    social_handles JSONB DEFAULT '{}'
-                );
-            """)
-            await conn.execute("""
-                CREATE TABLE IF NOT EXISTS conversations (
-                    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                    title TEXT NOT NULL DEFAULT 'Nova Conversa',
-                    messages JSONB NOT NULL DEFAULT '[]',
-                    created_at TIMESTAMPTZ DEFAULT NOW(),
-                    updated_at TIMESTAMPTZ DEFAULT NOW()
-                );
-            """)
-            await conn.execute("""
-                CREATE TABLE IF NOT EXISTS users (
-                    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                    name TEXT NOT NULL,
-                    email TEXT NOT NULL UNIQUE,
-                    password_hash TEXT NOT NULL,
-                    role TEXT DEFAULT 'user',
-                    created_at TIMESTAMPTZ DEFAULT NOW()
-                );
-            """)
-            await conn.execute("""
-                CREATE TABLE IF NOT EXISTS marketing_guests (
-                    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                    name TEXT NOT NULL,
-                    phone TEXT NOT NULL UNIQUE,
-                    status TEXT DEFAULT 'novo',
-                    dossier_data JSONB DEFAULT '{}',
-                    conversation_history JSONB DEFAULT '[]',
-                    whatsapp_status TEXT DEFAULT 'pending',
-                    invited_at TIMESTAMPTZ DEFAULT NOW(),
-                    last_interaction TIMESTAMPTZ,
-                    created_at TIMESTAMPTZ DEFAULT NOW()
-                );
-            """)
-        logger.info("Database setup completed successfully")
+        mongo_client = AsyncIOMotorClient(MONGO_URL)
+        db = mongo_client[DB_NAME]
+        # Create indexes for performance
+        await db.users.create_index("email", unique=True)
+        await db.buyer_profiles.create_index("full_name")
+        await db.marketing_guests.create_index("phone", unique=True)
+        await db.conversations.create_index("created_at")
+        await db.auction_memories.create_index("category")
+        logger.info("MongoDB setup completed successfully")
     except Exception as e:
-        logger.error(f"Database setup error: {e}")
-        db_pool = None
+        logger.error(f"MongoDB setup error: {e}")
+        db = None
 
 
 async def tool_search_web(query):
@@ -527,58 +493,56 @@ async def tool_generate_buyer_dossier(buyer_name):
                 })
 
         memory_results = []
-        if db_pool:
+        if db:
             try:
                 embedding_resp = await openai_client.embeddings.create(
                     model="text-embedding-3-small", input=buyer_name
                 )
-                emb = embedding_resp.data[0].embedding
-                emb_str = "[" + ",".join(str(x) for x in emb) + "]"
-                async with db_pool.acquire() as conn:
-                    rows = await conn.fetch("""
-                        SELECT content, metadata, category,
-                               1 - (embedding <=> $1::vector) as similarity
-                        FROM auction_memories
-                        WHERE 1 - (embedding <=> $1::vector) > 0.15
-                        ORDER BY embedding <=> $1::vector
-                        LIMIT 10
-                    """, emb_str)
-                    memory_results = [{"content": r["content"], "category": r["category"]} for r in rows]
+                query_emb = embedding_resp.data[0].embedding
+                cursor = db.auction_memories.find({})
+                all_mems = await cursor.to_list(length=1000)
+                scored = []
+                for m in all_mems:
+                    if m.get("embedding"):
+                        sim = cosine_similarity(query_emb, m["embedding"])
+                        if sim > 0.15:
+                            scored.append((sim, m))
+                scored.sort(key=lambda x: x[0], reverse=True)
+                memory_results = [{"content": m["content"], "category": m.get("category", "general")} for _, m in scored[:10]]
             except Exception as e:
                 logger.error(f"Memory search in dossier error: {e}")
 
-        if db_pool:
+        if db:
             try:
-                async with db_pool.acquire() as conn:
-                    existing = await conn.fetchrow(
-                        "SELECT id, dossier_data FROM buyer_profiles WHERE LOWER(full_name) = $1",
-                        buyer_name.lower()
+                existing = await db.buyer_profiles.find_one(
+                    {"full_name": {"$regex": f"^{re.escape(buyer_name)}$", "$options": "i"}}
+                )
+                web_data = {
+                    "web_results": unique_results[:10],
+                    "memory_context": memory_results,
+                    "last_enriched": datetime.now(timezone.utc).isoformat(),
+                    "total_sources": len(unique_results)
+                }
+                if existing:
+                    dossier = existing.get("dossier_data", {})
+                    dossier["web_profile"] = web_data
+                    has_lots = any(e.get("lots") for e in dossier.get("editions", {}).values())
+                    if has_lots:
+                        dossier["dossier_status"] = "enriquecido"
+                    await db.buyer_profiles.update_one(
+                        {"_id": existing["_id"]},
+                        {"$set": {"dossier_data": dossier, "last_search": datetime.now(timezone.utc)}}
                     )
-                    web_data = {
-                        "web_results": unique_results[:10],
-                        "memory_context": memory_results,
-                        "last_enriched": datetime.now(timezone.utc).isoformat(),
-                        "total_sources": len(unique_results)
-                    }
-                    if existing:
-                        dossier = json.loads(existing["dossier_data"]) if existing["dossier_data"] else {}
-                        dossier["web_profile"] = web_data
-                        has_lots = any(e.get("lots") for e in dossier.get("editions", {}).values())
-                        if has_lots:
-                            dossier["dossier_status"] = "enriquecido"
-                        await conn.execute(
-                            "UPDATE buyer_profiles SET dossier_data = $1::jsonb, last_search = NOW() WHERE id = $2",
-                            json.dumps(dossier, ensure_ascii=False), str(existing["id"])
-                        )
-                    else:
-                        new_dossier = _ensure_v2_structure({})
-                        new_dossier["identity"]["full_name"] = buyer_name
-                        new_dossier["web_profile"] = web_data
-                        new_dossier["dossier_status"] = "incompleto"
-                        await conn.execute(
-                            "INSERT INTO buyer_profiles (full_name, dossier_data, last_search) VALUES ($1, $2::jsonb, NOW())",
-                            buyer_name, json.dumps(new_dossier, ensure_ascii=False)
-                        )
+                else:
+                    new_dossier = _ensure_v2_structure({})
+                    new_dossier["identity"]["full_name"] = buyer_name
+                    new_dossier["web_profile"] = web_data
+                    new_dossier["dossier_status"] = "incompleto"
+                    await db.buyer_profiles.insert_one({
+                        "full_name": buyer_name,
+                        "dossier_data": new_dossier,
+                        "last_search": datetime.now(timezone.utc)
+                    })
             except Exception as e:
                 logger.error(f"Save buyer profile error: {e}")
 
@@ -594,19 +558,20 @@ async def tool_generate_buyer_dossier(buyer_name):
 
 
 async def tool_save_memory(content, category="general"):
-    if not db_pool:
+    if not db:
         return json.dumps({"status": "error", "message": "Memoria nao disponivel (banco de dados nao conectado)"})
     try:
         embedding_resp = await openai_client.embeddings.create(
             model="text-embedding-3-small", input=content
         )
         emb = embedding_resp.data[0].embedding
-        emb_str = "[" + ",".join(str(x) for x in emb) + "]"
-        async with db_pool.acquire() as conn:
-            await conn.execute("""
-                INSERT INTO auction_memories (content, embedding, category, metadata)
-                VALUES ($1, $2::vector, $3, $4::jsonb)
-            """, content, emb_str, category, json.dumps({"saved_at": datetime.now(timezone.utc).isoformat()}))
+        await db.auction_memories.insert_one({
+            "content": content,
+            "embedding": emb,
+            "category": category,
+            "metadata": {"saved_at": datetime.now(timezone.utc).isoformat()},
+            "created_at": datetime.now(timezone.utc)
+        })
         return json.dumps({"status": "saved", "content_preview": content[:100]})
     except Exception as e:
         logger.error(f"Save memory error: {e}")
@@ -614,32 +579,27 @@ async def tool_save_memory(content, category="general"):
 
 
 async def tool_recall_memory(query):
-    if not db_pool:
+    if not db:
         return json.dumps({"status": "error", "message": "Memoria nao disponivel", "results": []})
     try:
         embedding_resp = await openai_client.embeddings.create(
             model="text-embedding-3-small", input=query
         )
-        emb = embedding_resp.data[0].embedding
-        emb_str = "[" + ",".join(str(x) for x in emb) + "]"
-        async with db_pool.acquire() as conn:
-            rows = await conn.fetch("""
-                SELECT content, metadata, category,
-                       1 - (embedding <=> $1::vector) as similarity
-                FROM auction_memories
-                WHERE 1 - (embedding <=> $1::vector) > 0.15
-                ORDER BY embedding <=> $1::vector
-                LIMIT 10
-            """, emb_str)
-            results = [
-                {
-                    "content": r["content"],
-                    "category": r["category"],
-                    "similarity": float(r["similarity"])
-                }
-                for r in rows
-            ]
-        return json.dumps({"query": query, "results": results, "count": len(results)}, ensure_ascii=False)
+        query_emb = embedding_resp.data[0].embedding
+        cursor = db.auction_memories.find({})
+        all_mems = await cursor.to_list(length=2000)
+        scored = []
+        for m in all_mems:
+            if m.get("embedding"):
+                sim = cosine_similarity(query_emb, m["embedding"])
+                if sim > 0.15:
+                    scored.append((sim, m))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        results = [
+            {"content": m["content"], "category": m.get("category", "general"), "similarity": round(sim, 3)}
+            for sim, m in scored[:10]
+        ]
+        return json.dumps({"status": "ok", "query": query, "results": results, "total_found": len(results)}, ensure_ascii=False)
     except Exception as e:
         logger.error(f"Recall memory error: {e}")
         return json.dumps({"status": "error", "message": str(e), "results": []})
@@ -647,7 +607,7 @@ async def tool_recall_memory(query):
 
 async def tool_update_buyer_dossier(buyer_name, new_info, edition=None, companies="", farms="", location="", role="", buyer_type="", destination_farm="", total_invested=0, total_lots=0, total_animals=0, lots=None):
     """Create or update a buyer's multi-edition dossier with detailed lot data"""
-    if not db_pool:
+    if not db:
         return json.dumps({"status": "error", "message": "Database nao disponivel"})
     if lots is None:
         lots = []
@@ -730,21 +690,18 @@ async def tool_update_buyer_dossier(buyer_name, new_info, edition=None, companie
         return jaccard
 
     try:
-        async with db_pool.acquire() as conn:
             # Smart name matching with similarity
-            all_profiles = await conn.fetch(
-                "SELECT id, full_name, dossier_data FROM buyer_profiles"
-            )
+            cursor = db.buyer_profiles.find({}, {"_id": 1, "full_name": 1, "dossier_data": 1})
+            all_profiles = await cursor.to_list(length=5000)
             row = None
             best_score = 0.0
             normalized_input = normalize_name(buyer_name)
 
             for profile in all_profiles:
                 score = name_similarity(buyer_name, profile["full_name"])
-                # Also check aliases
                 if score < 0.7:
                     try:
-                        pd = json.loads(profile["dossier_data"]) if profile["dossier_data"] else {}
+                        pd = profile.get("dossier_data", {})
                         aliases = pd.get("identity", {}).get("aliases", [])
                         for alias in aliases:
                             alias_score = name_similarity(buyer_name, alias)
@@ -765,7 +722,7 @@ async def tool_update_buyer_dossier(buyer_name, new_info, edition=None, companie
             ed_key = str(edition) if edition else None
 
             if row:
-                dossier = json.loads(row["dossier_data"]) if row["dossier_data"] else {}
+                dossier = row.get("dossier_data", {})
                 if "identity" not in dossier:
                     dossier = _ensure_v2_structure(dossier)
 
@@ -926,7 +883,10 @@ async def tool_update_buyer_dossier(buyer_name, new_info, edition=None, companie
                 elif has_lots or has_invested:
                     dossier["dossier_status"] = "parcial"
 
-                await conn.execute("UPDATE buyer_profiles SET dossier_data = $1::jsonb, last_search = NOW() WHERE id = $2", json.dumps(dossier, ensure_ascii=False), str(row["id"]))
+                await db.buyer_profiles.update_one(
+                    {"_id": row["_id"]},
+                    {"$set": {"dossier_data": dossier, "last_search": datetime.now(timezone.utc)}}
+                )
                 return json.dumps({"status": "updated", "buyer": row["full_name"], "edition": edition}, ensure_ascii=False)
 
             else:
@@ -997,13 +957,18 @@ async def tool_update_buyer_dossier(buyer_name, new_info, edition=None, companie
                     new_dossier["overall_history"]["total_lots_all_time"] = ed_data["total_lots"]
                     new_dossier["overall_history"]["total_animals_all_time"] = ed_data["total_animals"]
 
-                await conn.execute("INSERT INTO buyer_profiles (full_name, dossier_data) VALUES ($1, $2::jsonb)", buyer_name, json.dumps(new_dossier, ensure_ascii=False))
+                await db.buyer_profiles.insert_one({"full_name": buyer_name, "dossier_data": new_dossier})
 
                 try:
                     mem = f"Novo comprador: {buyer_name}. Edicao {edition or '?'}: {new_info}"
                     emb_resp = await openai_client.embeddings.create(model="text-embedding-3-small", input=mem)
-                    emb_str = "[" + ",".join(str(x) for x in emb_resp.data[0].embedding) + "]"
-                    await conn.execute("INSERT INTO auction_memories (content, embedding, category, metadata) VALUES ($1, $2::vector, $3, $4::jsonb)", mem, emb_str, "buyer_info", json.dumps({"buyer_name": buyer_name}))
+                    await db.auction_memories.insert_one({
+                        "content": mem,
+                        "embedding": emb_resp.data[0].embedding,
+                        "category": "buyer_info",
+                        "metadata": {"buyer_name": buyer_name},
+                        "created_at": datetime.now(timezone.utc)
+                    })
                 except Exception:
                     pass
                 return json.dumps({"status": "created", "buyer": buyer_name, "edition": edition}, ensure_ascii=False)
@@ -1021,7 +986,7 @@ def _ensure_v2_structure(old_dossier):
 
 async def tool_add_marketing_guest(guest_name, phone, context=""):
     """Add a new marketing guest and auto-send WhatsApp invitation"""
-    if not db_pool:
+    if not db:
         return json.dumps({"error": "Database nao conectado"})
     try:
         phone_e164 = format_phone_e164(phone)
@@ -1044,24 +1009,22 @@ async def tool_add_marketing_guest(guest_name, phone, context=""):
             "created_at": datetime.now(timezone.utc).isoformat()
         }
 
-        async with db_pool.acquire() as conn:
-            existing = await conn.fetchrow(
-                "SELECT id, name FROM marketing_guests WHERE phone = $1", phone_e164
-            )
+        existing = await db.marketing_guests.find_one({"phone": phone_e164})
             if existing:
                 return json.dumps({
                     "status": "ja_existe",
                     "message": f"Telefone ja cadastrado para {existing['name']}",
-                    "guest_id": str(existing["id"]),
+                    "guest_id": str(existing["_id"]),
                     "guest_name": existing["name"]
                 }, ensure_ascii=False)
 
-            row = await conn.fetchrow("""
-                INSERT INTO marketing_guests (name, phone, status, dossier_data, whatsapp_status)
-                VALUES ($1, $2, 'novo', $3::jsonb, 'pending')
-                RETURNING id
-            """, guest_name, phone_e164, json.dumps(initial_dossier, ensure_ascii=False))
-            guest_id = str(row["id"])
+            result = await db.marketing_guests.insert_one({
+                "name": guest_name, "phone": phone_e164, "status": "novo",
+                "dossier_data": initial_dossier, "conversation_history": [],
+                "whatsapp_status": "pending", "invited_at": datetime.now(timezone.utc),
+                "last_interaction": None, "created_at": datetime.now(timezone.utc)
+            })
+            guest_id = str(result.inserted_id)
 
         # Generate personalized first message with context
         first_message = await generate_whatsapp_reply(
@@ -1084,13 +1047,14 @@ async def tool_add_marketing_guest(guest_name, phone, context=""):
         whatsapp_ok = send_result and not send_result.get("error")
         status = "convidado" if whatsapp_ok else "erro_envio"
 
-        async with db_pool.acquire() as conn:
-            await conn.execute("""
-                UPDATE marketing_guests
-                SET conversation_history = $1::jsonb, whatsapp_status = $2, status = $3
-                WHERE id = $4::uuid
-            """, json.dumps([conv_entry], ensure_ascii=False),
-                "sent" if whatsapp_ok else "error", status, guest_id)
+        await db.marketing_guests.update_one(
+            {"_id": result.inserted_id},
+            {"$set": {
+                "conversation_history": [conv_entry],
+                "whatsapp_status": "sent" if whatsapp_ok else "error",
+                "status": status
+            }}
+        )
 
         result = {
             "status": "sucesso" if whatsapp_ok else "erro_envio",
@@ -1111,33 +1075,29 @@ async def tool_add_marketing_guest(guest_name, phone, context=""):
 
 async def tool_list_marketing_guests():
     """List all marketing guests with summary"""
-    if not db_pool:
+    if not db:
         return json.dumps({"error": "Database nao conectado"})
     try:
-        async with db_pool.acquire() as conn:
-            rows = await conn.fetch("""
-                SELECT id, name, phone, status, whatsapp_status, dossier_data,
-                       jsonb_array_length(COALESCE(conversation_history, '[]'::jsonb)) as msg_count,
-                       created_at, last_interaction
-                FROM marketing_guests ORDER BY created_at DESC
-            """)
+        cursor = db.marketing_guests.find({}).sort("created_at", -1)
+        rows = await cursor.to_list(length=1000)
 
         guests = []
         for r in rows:
-            dossier = json.loads(r["dossier_data"]) if r["dossier_data"] else {}
+            dossier = r.get("dossier_data", {})
+            conv = r.get("conversation_history", [])
             guests.append({
-                "id": str(r["id"]),
+                "id": str(r["_id"]),
                 "nome": r["name"],
                 "telefone": r["phone"],
-                "status": r["status"],
-                "whatsapp_status": r["whatsapp_status"],
-                "mensagens": r["msg_count"],
+                "status": r.get("status", "novo"),
+                "whatsapp_status": r.get("whatsapp_status", "pending"),
+                "mensagens": len(conv) if conv else 0,
                 "nivel_interesse": dossier.get("nivel_interesse", "indefinido"),
                 "perfil_resumo": dossier.get("perfil_resumo", "Sem perfil ainda"),
                 "atividade": dossier.get("atividade_principal", "Nao informado"),
                 "regiao": dossier.get("regiao", "Nao informado"),
-                "criado_em": r["created_at"].isoformat() if r["created_at"] else None,
-                "ultima_interacao": r["last_interaction"].isoformat() if r["last_interaction"] else None
+                "criado_em": r.get("created_at", "").isoformat() if r.get("created_at") else None,
+                "ultima_interacao": r.get("last_interaction", "").isoformat() if r.get("last_interaction") else None
             })
 
         status_counts = {}
@@ -1157,17 +1117,13 @@ async def tool_list_marketing_guests():
 
 async def tool_get_guest_details(guest_name):
     """Get full details of a specific guest by name search"""
-    if not db_pool:
+    if not db:
         return json.dumps({"error": "Database nao conectado"})
     try:
-        async with db_pool.acquire() as conn:
-            rows = await conn.fetch("""
-                SELECT id, name, phone, status, whatsapp_status, dossier_data,
-                       conversation_history, created_at, last_interaction
-                FROM marketing_guests
-                WHERE LOWER(name) LIKE $1
-                ORDER BY created_at DESC
-            """, f"%{guest_name.lower()}%")
+        cursor = db.marketing_guests.find(
+            {"name": {"$regex": re.escape(guest_name), "$options": "i"}}
+        ).sort("created_at", -1)
+        rows = await cursor.to_list(length=100)
 
         if not rows:
             return json.dumps({
@@ -1177,17 +1133,17 @@ async def tool_get_guest_details(guest_name):
 
         results = []
         for r in rows:
-            dossier = json.loads(r["dossier_data"]) if r["dossier_data"] else {}
-            conv = json.loads(r["conversation_history"]) if r["conversation_history"] else []
+            dossier = r.get("dossier_data", {})
+            conv = r.get("conversation_history", [])
             guest_msgs = [m for m in conv if m.get("from") == "guest"]
             agent_msgs = [m for m in conv if m.get("from") == "agent"]
 
             results.append({
-                "id": str(r["id"]),
+                "id": str(r["_id"]),
                 "nome": r["name"],
                 "telefone": r["phone"],
-                "status": r["status"],
-                "whatsapp_status": r["whatsapp_status"],
+                "status": r.get("status"),
+                "whatsapp_status": r.get("whatsapp_status"),
                 "dossie": {
                     "perfil_resumo": dossier.get("perfil_resumo"),
                     "atividade_principal": dossier.get("atividade_principal"),
@@ -1207,8 +1163,8 @@ async def tool_get_guest_details(guest_name):
                     "mensagens_agente": len(agent_msgs),
                     "ultimas_mensagens": conv[-5:] if conv else []
                 },
-                "criado_em": r["created_at"].isoformat() if r["created_at"] else None,
-                "ultima_interacao": r["last_interaction"].isoformat() if r["last_interaction"] else None
+                "criado_em": r.get("created_at", "").isoformat() if r.get("created_at") else None,
+                "ultima_interacao": r.get("last_interaction", "").isoformat() if r.get("last_interaction") else None
             })
 
         return json.dumps({
@@ -1222,16 +1178,12 @@ async def tool_get_guest_details(guest_name):
 
 async def tool_send_guest_message(guest_name, custom_message=""):
     """Send a WhatsApp message to an existing guest"""
-    if not db_pool:
+    if not db:
         return json.dumps({"error": "Database nao conectado"})
     try:
-        async with db_pool.acquire() as conn:
-            row = await conn.fetchrow("""
-                SELECT id, name, phone, conversation_history, dossier_data, status
-                FROM marketing_guests
-                WHERE LOWER(name) LIKE $1
-                ORDER BY created_at DESC LIMIT 1
-            """, f"%{guest_name.lower()}%")
+        row = await db.marketing_guests.find_one(
+            {"name": {"$regex": re.escape(guest_name), "$options": "i"}}
+        )
 
         if not row:
             return json.dumps({
@@ -1239,11 +1191,11 @@ async def tool_send_guest_message(guest_name, custom_message=""):
                 "message": f"Nenhum convidado encontrado com nome '{guest_name}'"
             }, ensure_ascii=False)
 
-        guest_id = str(row["id"])
+        guest_id = str(row["_id"])
         name = row["name"]
         phone = row["phone"]
-        conv = json.loads(row["conversation_history"]) if row["conversation_history"] else []
-        dossier = json.loads(row["dossier_data"]) if row["dossier_data"] else {}
+        conv = row.get("conversation_history", [])
+        dossier = row.get("dossier_data", {})
 
         # Generate or use custom message
         if custom_message:
@@ -1266,16 +1218,14 @@ async def tool_send_guest_message(guest_name, custom_message=""):
         }
         conv.append(conv_entry)
 
-        new_status = row["status"]
+        new_status = row.get("status", "novo")
         if whatsapp_ok and new_status == "novo":
             new_status = "convidado"
 
-        async with db_pool.acquire() as conn:
-            await conn.execute("""
-                UPDATE marketing_guests
-                SET conversation_history = $1::jsonb, status = $2, last_interaction = NOW()
-                WHERE id = $3::uuid
-            """, json.dumps(conv, ensure_ascii=False), new_status, guest_id)
+        await db.marketing_guests.update_one(
+            {"_id": row["_id"]},
+            {"$set": {"conversation_history": conv, "status": new_status, "last_interaction": datetime.now(timezone.utc)}}
+        )
 
         result = {
             "status": "enviado" if whatsapp_ok else "erro_envio",
@@ -1332,8 +1282,8 @@ async def execute_tool(tool_name, args):
 async def lifespan(app_instance: FastAPI):
     await setup_database()
     yield
-    if db_pool:
-        await db_pool.close()
+    if mongo_client:
+        mongo_client.close()
 
 
 app = FastAPI(title="Agente 17 MLQT", lifespan=lifespan)
@@ -1364,7 +1314,7 @@ async def health():
     return {
         "status": "ok",
         "agent": "Agente 17 MLQT",
-        "db_connected": db_pool is not None,
+        "db_connected": db is not None,
         "messaging_channel": channel,
         "whatsapp_status": wa_status,
         "whatsapp_number": wa_number,
@@ -1401,7 +1351,7 @@ async def get_current_user(request: Request):
 
 @app.post("/api/auth/register")
 async def register(request: Request):
-    if not db_pool:
+    if not db:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     data = await request.json()
     name = data.get("name", "").strip()
@@ -1412,40 +1362,36 @@ async def register(request: Request):
         return JSONResponse({"error": "Nome, email e senha (min 4 chars) obrigatorios"}, status_code=400)
 
     try:
-        async with db_pool.acquire() as conn:
-            existing = await conn.fetchrow("SELECT id FROM users WHERE email = $1", email)
-            if existing:
-                return JSONResponse({"error": "Email ja cadastrado"}, status_code=409)
+        existing = await db.users.find_one({"email": email})
+        if existing:
+            return JSONResponse({"error": "Email ja cadastrado"}, status_code=409)
 
-            password_hash = pwd_context.hash(password)
-            row = await conn.fetchrow(
-                "INSERT INTO users (name, email, password_hash) VALUES ($1, $2, $3) RETURNING id, role",
-                name, email, password_hash
-            )
-            token = create_token(str(row["id"]), email, name, row["role"])
-            return {"token": token, "user": {"id": str(row["id"]), "name": name, "email": email, "role": row["role"]}}
+        password_hash = pwd_context.hash(password)
+        result = await db.users.insert_one({
+            "name": name, "email": email, "password_hash": password_hash, "role": "user", "created_at": datetime.now(timezone.utc)
+        })
+        user_id = str(result.inserted_id)
+        token = create_token(user_id, email, name, "user")
+        return {"token": token, "user": {"id": user_id, "name": name, "email": email, "role": "user"}}
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
 @app.post("/api/auth/login")
 async def login(request: Request):
-    if not db_pool:
+    if not db:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     data = await request.json()
     email = data.get("email", "").strip().lower()
     password = data.get("password", "")
 
     try:
-        async with db_pool.acquire() as conn:
-            row = await conn.fetchrow(
-                "SELECT id, name, email, password_hash, role FROM users WHERE email = $1", email
-            )
-            if not row or not pwd_context.verify(password, row["password_hash"]):
-                return JSONResponse({"error": "Email ou senha incorretos"}, status_code=401)
+        row = await db.users.find_one({"email": email})
+        if not row or not pwd_context.verify(password, row["password_hash"]):
+            return JSONResponse({"error": "Email ou senha incorretos"}, status_code=401)
 
-            token = create_token(str(row["id"]), row["email"], row["name"], row["role"])
-            return {"token": token, "user": {"id": str(row["id"]), "name": row["name"], "email": row["email"], "role": row["role"]}}
+        token = create_token(str(row["_id"]), row["email"], row["name"], row.get("role", "user"))
+        return {"token": token, "user": {"id": str(row["_id"]), "name": row["name"], "email": row["email"], "role": row.get("role", "user")}}
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
 
@@ -1666,21 +1612,18 @@ def generate_dossier_pdf(profile_data):
 @app.get("/api/profiles/{profile_id}/pdf")
 async def download_profile_pdf(profile_id: str):
     """Generate and download a PDF dossier for a buyer"""
-    if not db_pool:
+    if not db:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
-        async with db_pool.acquire() as conn:
-            row = await conn.fetchrow(
-                "SELECT id, full_name, dossier_data, last_search, social_handles FROM buyer_profiles WHERE id = $1",
-                profile_id
-            )
-            if not row:
-                return JSONResponse({"error": "Comprador nao encontrado"}, status_code=404)
+        from bson import ObjectId
+        row = await db.buyer_profiles.find_one({"_id": ObjectId(profile_id)})
+        if not row:
+            return JSONResponse({"error": "Comprador nao encontrado"}, status_code=404)
 
-            profile = {
-                "full_name": row["full_name"],
-                "dossier_data": json.loads(row["dossier_data"]) if row["dossier_data"] else {}
-            }
+        profile = {
+            "full_name": row["full_name"],
+            "dossier_data": row.get("dossier_data", {})
+        }
 
         pdf_buf = generate_dossier_pdf(profile)
         safe_name = row["full_name"].replace(" ", "_").replace(".", "")
@@ -1792,23 +1735,21 @@ async def chat(request: Request):
 
 @app.get("/api/memories")
 async def get_memories():
-    if not db_pool:
+    if not db:
         return JSONResponse({"memories": [], "message": "Database not connected"})
     try:
-        async with db_pool.acquire() as conn:
-            rows = await conn.fetch(
-                "SELECT id, content, category, metadata, created_at FROM auction_memories ORDER BY created_at DESC LIMIT 50"
-            )
-            memories = [
-                {
-                    "id": str(r["id"]),
-                    "content": r["content"],
-                    "category": r["category"],
-                    "metadata": json.loads(r["metadata"]) if r["metadata"] else {},
-                    "created_at": r["created_at"].isoformat() if r["created_at"] else None
-                }
-                for r in rows
-            ]
+        cursor = db.auction_memories.find({}, {"embedding": 0}).sort("created_at", -1).limit(50)
+        rows = await cursor.to_list(length=50)
+        memories = [
+            {
+                "id": str(r["_id"]),
+                "content": r.get("content", ""),
+                "category": r.get("category", "general"),
+                "metadata": r.get("metadata", {}),
+                "created_at": r.get("created_at", "").isoformat() if r.get("created_at") else None
+            }
+            for r in rows
+        ]
         return {"memories": memories}
     except Exception as e:
         return JSONResponse({"memories": [], "error": str(e)})
@@ -1816,35 +1757,32 @@ async def get_memories():
 
 @app.get("/api/profiles")
 async def get_profiles():
-    if not db_pool:
+    if not db:
         return JSONResponse({"profiles": [], "message": "Database not connected"})
     try:
-        async with db_pool.acquire() as conn:
-            rows = await conn.fetch(
-                "SELECT id, full_name, dossier_data, last_search FROM buyer_profiles ORDER BY last_search DESC LIMIT 100"
-            )
-            profiles = []
-            for r in rows:
-                data = json.loads(r["dossier_data"]) if r["dossier_data"] else {}
-                # Support both old and new format
-                oh = data.get("overall_history", {})
-                total = oh.get("total_invested_all_time", 0)
-                if total == 0:
-                    total = data.get("purchase_history", {}).get("total_invested", 0)
-                editions = oh.get("editions_participated", [])
-                status = data.get("dossier_status", "incompleto")
-                recurrence = oh.get("recurrence_level", "novo")
-                profiles.append({
-                    "id": str(r["id"]),
-                    "full_name": r["full_name"],
-                    "total_invested": total,
-                    "editions_participated": editions,
-                    "dossier_status": status,
-                    "recurrence_level": recurrence,
-                    "dossier_data": data,
-                    "last_search": r["last_search"].isoformat() if r["last_search"] else None
-                })
-            profiles.sort(key=lambda x: x["total_invested"], reverse=True)
+        cursor = db.buyer_profiles.find({}).sort("last_search", -1).limit(100)
+        rows = await cursor.to_list(length=100)
+        profiles = []
+        for r in rows:
+            data = r.get("dossier_data", {})
+            oh = data.get("overall_history", {})
+            total = oh.get("total_invested_all_time", 0)
+            if total == 0:
+                total = data.get("purchase_history", {}).get("total_invested", 0)
+            editions = oh.get("editions_participated", [])
+            status = data.get("dossier_status", "incompleto")
+            recurrence = oh.get("recurrence_level", "novo")
+            profiles.append({
+                "id": str(r["_id"]),
+                "full_name": r["full_name"],
+                "total_invested": total,
+                "editions_participated": editions,
+                "dossier_status": status,
+                "recurrence_level": recurrence,
+                "dossier_data": data,
+                "last_search": r.get("last_search", "").isoformat() if r.get("last_search") else None
+            })
+        profiles.sort(key=lambda x: x["total_invested"], reverse=True)
         return {"profiles": profiles}
     except Exception as e:
         return JSONResponse({"profiles": [], "error": str(e)})
@@ -1852,23 +1790,20 @@ async def get_profiles():
 
 @app.get("/api/profiles/{profile_id}")
 async def get_profile(profile_id: str):
-    if not db_pool:
+    if not db:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
-        async with db_pool.acquire() as conn:
-            row = await conn.fetchrow(
-                "SELECT id, full_name, dossier_data, last_search, social_handles FROM buyer_profiles WHERE id = $1",
-                profile_id
-            )
-            if not row:
-                return JSONResponse({"error": "Comprador nao encontrado"}, status_code=404)
-            return {
-                "id": str(row["id"]),
-                "full_name": row["full_name"],
-                "dossier_data": json.loads(row["dossier_data"]) if row["dossier_data"] else {},
-                "last_search": row["last_search"].isoformat() if row["last_search"] else None,
-                "social_handles": json.loads(row["social_handles"]) if row["social_handles"] else {}
-            }
+        from bson import ObjectId
+        row = await db.buyer_profiles.find_one({"_id": ObjectId(profile_id)})
+        if not row:
+            return JSONResponse({"error": "Comprador nao encontrado"}, status_code=404)
+        return {
+            "id": str(row["_id"]),
+            "full_name": row["full_name"],
+            "dossier_data": row.get("dossier_data", {}),
+            "last_search": row.get("last_search", "").isoformat() if row.get("last_search") else None,
+            "social_handles": row.get("social_handles", {})
+        }
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
 
@@ -1876,90 +1811,83 @@ async def get_profile(profile_id: str):
 @app.post("/api/profiles/{profile_id}/enrich")
 async def enrich_profile(profile_id: str):
     """Enrich a buyer profile with web search data"""
-    if not db_pool:
+    if not db:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
-        async with db_pool.acquire() as conn:
-            row = await conn.fetchrow(
-                "SELECT id, full_name, dossier_data FROM buyer_profiles WHERE id = $1", profile_id
-            )
-            if not row:
-                return JSONResponse({"error": "Comprador nao encontrado"}, status_code=404)
+        from bson import ObjectId
+        row = await db.buyer_profiles.find_one({"_id": ObjectId(profile_id)})
+        if not row:
+            return JSONResponse({"error": "Comprador nao encontrado"}, status_code=404)
 
-            buyer_name = row["full_name"]
-            dossier = json.loads(row["dossier_data"]) if row["dossier_data"] else {}
-            identity = dossier.get("identity", dossier.get("identification", {}))
-            farms = identity.get("farms", [])
-            companies = identity.get("companies", [])
-            buyer_type = identity.get("buyer_type", "pessoa")
+        buyer_name = row["full_name"]
+        dossier = row.get("dossier_data", {})
+        identity = dossier.get("identity", dossier.get("identification", {}))
+        farms = identity.get("farms", [])
+        companies = identity.get("companies", [])
+        buyer_type = identity.get("buyer_type", "pessoa")
 
-            searches = [
-                f"{buyer_name} pecuarista agropecuaria perfil",
-                f"{buyer_name} LinkedIn fazenda rural",
-                f"{buyer_name} Instagram pecuaria gado"
-            ]
-            if buyer_type in ("fazenda", "empresa"):
-                searches.append(f"{buyer_name} proprietario dono agropecuaria MG")
-                searches.append(f"{buyer_name} CNPJ socio")
-            if farms:
-                searches.append(f"{farms[0]} {buyer_name}")
-            if companies:
-                searches.append(f"{companies[0]} agropecuaria")
+        searches = [
+            f"{buyer_name} pecuarista agropecuaria perfil",
+            f"{buyer_name} LinkedIn fazenda rural",
+            f"{buyer_name} Instagram pecuaria gado"
+        ]
+        if buyer_type in ("fazenda", "empresa"):
+            searches.append(f"{buyer_name} proprietario dono agropecuaria MG")
+            searches.append(f"{buyer_name} CNPJ socio")
+        if farms:
+            searches.append(f"{farms[0]} {buyer_name}")
+        if companies:
+            searches.append(f"{companies[0]} agropecuaria")
 
-            all_results = []
-            for sq in searches:
-                try:
-                    results = await tavily_client.search(query=sq, search_depth="advanced", max_results=5)
-                    all_results.extend(results.get("results", []))
-                except Exception:
-                    continue
-
-            seen_urls = set()
-            unique_results = []
-            for r in all_results:
-                url = r.get("url", "")
-                if url not in seen_urls:
-                    seen_urls.add(url)
-                    unique_results.append({
-                        "title": r.get("title", ""),
-                        "url": url,
-                        "content": r.get("content", "")[:500]
-                    })
-
-            # Also search internal memory
-            memory_results = []
+        all_results = []
+        for sq in searches:
             try:
-                emb_resp = await openai_client.embeddings.create(
-                    model="text-embedding-3-small", input=buyer_name
-                )
-                emb = emb_resp.data[0].embedding
-                emb_str = "[" + ",".join(str(x) for x in emb) + "]"
-                mem_rows = await conn.fetch("""
-                    SELECT content, category FROM auction_memories
-                    WHERE 1 - (embedding <=> $1::vector) > 0.2
-                    ORDER BY embedding <=> $1::vector LIMIT 5
-                """, emb_str)
-                memory_results = [{"content": r["content"][:300], "category": r["category"]} for r in mem_rows]
+                results = await tavily_client.search(query=sq, search_depth="advanced", max_results=5)
+                all_results.extend(results.get("results", []))
             except Exception:
-                pass
+                continue
 
-            dossier["web_profile"] = {
-                "web_results": unique_results[:15],
-                "memory_context": memory_results,
-                "last_enriched": datetime.now(timezone.utc).isoformat(),
-                "total_sources": len(unique_results)
-            }
+        seen_urls = set()
+        unique_results = []
+        for r in all_results:
+            url = r.get("url", "")
+            if url not in seen_urls:
+                seen_urls.add(url)
+                unique_results.append({
+                    "title": r.get("title", ""),
+                    "url": url,
+                    "content": r.get("content", "")[:500]
+                })
 
-            # Update status to enriquecido
-            has_lots = any(e.get("lots") for e in dossier.get("editions", {}).values())
-            has_invested = any(e.get("total_invested", 0) > 0 for e in dossier.get("editions", {}).values())
-            if has_lots or has_invested:
-                dossier["dossier_status"] = "enriquecido"
+        memory_results = []
+        try:
+            emb_resp = await openai_client.embeddings.create(model="text-embedding-3-small", input=buyer_name)
+            query_emb = emb_resp.data[0].embedding
+            all_mems = await db.auction_memories.find({}).to_list(length=1000)
+            for m in all_mems:
+                if m.get("embedding"):
+                    sim = cosine_similarity(query_emb, m["embedding"])
+                    if sim > 0.2:
+                        memory_results.append({"content": m["content"][:300], "category": m.get("category", "general")})
+        except Exception:
+            pass
 
-            await conn.execute("""
-                UPDATE buyer_profiles SET dossier_data = $1::jsonb, last_search = NOW()
-                WHERE id = $2
-            """, json.dumps(dossier, ensure_ascii=False), profile_id)
+        dossier["web_profile"] = {
+            "web_results": unique_results[:15],
+            "memory_context": memory_results[:5],
+            "last_enriched": datetime.now(timezone.utc).isoformat(),
+            "total_sources": len(unique_results)
+        }
+
+        has_lots = any(e.get("lots") for e in dossier.get("editions", {}).values())
+        has_invested = any(e.get("total_invested", 0) > 0 for e in dossier.get("editions", {}).values())
+        if has_lots or has_invested:
+            dossier["dossier_status"] = "enriquecido"
+
+        await db.buyer_profiles.update_one(
+            {"_id": row["_id"]},
+            {"$set": {"dossier_data": dossier, "last_search": datetime.now(timezone.utc)}}
+        )
 
         return {"status": "enriched", "web_results_count": len(unique_results)}
     except Exception as e:
@@ -1969,51 +1897,47 @@ async def enrich_profile(profile_id: str):
 
 @app.get("/api/conversations")
 async def list_conversations():
-    if not db_pool:
+    if not db:
         return JSONResponse({"conversations": []})
     try:
-        async with db_pool.acquire() as conn:
-            rows = await conn.fetch(
-                "SELECT id, title, created_at, updated_at FROM conversations ORDER BY updated_at DESC LIMIT 50"
-            )
-            return {"conversations": [
-                {
-                    "id": str(r["id"]),
-                    "title": r["title"],
-                    "created_at": r["created_at"].isoformat(),
-                    "updated_at": r["updated_at"].isoformat()
-                }
-                for r in rows
-            ]}
+        cursor = db.conversations.find({}, {"messages": 0}).sort("updated_at", -1).limit(50)
+        rows = await cursor.to_list(length=50)
+        return {"conversations": [
+            {
+                "id": str(r["_id"]),
+                "title": r.get("title", "Nova Conversa"),
+                "created_at": r.get("created_at", "").isoformat() if r.get("created_at") else None,
+                "updated_at": r.get("updated_at", "").isoformat() if r.get("updated_at") else None
+            }
+            for r in rows
+        ]}
     except Exception as e:
         return JSONResponse({"conversations": [], "error": str(e)})
 
 
 @app.get("/api/conversations/{conv_id}")
 async def get_conversation(conv_id: str):
-    if not db_pool:
+    if not db:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
-        async with db_pool.acquire() as conn:
-            row = await conn.fetchrow(
-                "SELECT id, title, messages, created_at, updated_at FROM conversations WHERE id = $1", conv_id
-            )
-            if not row:
-                return JSONResponse({"error": "Conversa nao encontrada"}, status_code=404)
-            return {
-                "id": str(row["id"]),
-                "title": row["title"],
-                "messages": json.loads(row["messages"]),
-                "created_at": row["created_at"].isoformat(),
-                "updated_at": row["updated_at"].isoformat()
-            }
+        from bson import ObjectId
+        row = await db.conversations.find_one({"_id": ObjectId(conv_id)})
+        if not row:
+            return JSONResponse({"error": "Conversa nao encontrada"}, status_code=404)
+        return {
+            "id": str(row["_id"]),
+            "title": row.get("title", "Nova Conversa"),
+            "messages": row.get("messages", []),
+            "created_at": row.get("created_at", "").isoformat() if row.get("created_at") else None,
+            "updated_at": row.get("updated_at", "").isoformat() if row.get("updated_at") else None
+        }
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
 @app.post("/api/conversations")
 async def save_conversation(request: Request):
-    if not db_pool:
+    if not db:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
         data = await request.json()
@@ -2029,30 +1953,31 @@ async def save_conversation(request: Request):
             if not title:
                 title = "Nova Conversa"
 
-        async with db_pool.acquire() as conn:
-            if conv_id:
-                await conn.execute("""
-                    UPDATE conversations SET messages = $1::jsonb, title = $2, updated_at = NOW()
-                    WHERE id = $3
-                """, json.dumps(messages), title, conv_id)
-                return {"id": conv_id, "title": title, "status": "updated"}
-            else:
-                row = await conn.fetchrow("""
-                    INSERT INTO conversations (title, messages) VALUES ($1, $2::jsonb)
-                    RETURNING id
-                """, title, json.dumps(messages))
-                return {"id": str(row["id"]), "title": title, "status": "created"}
+        from bson import ObjectId
+        if conv_id:
+            await db.conversations.update_one(
+                {"_id": ObjectId(conv_id)},
+                {"$set": {"messages": messages, "title": title, "updated_at": datetime.now(timezone.utc)}}
+            )
+            return {"id": conv_id, "title": title, "status": "updated"}
+        else:
+            result = await db.conversations.insert_one({
+                "title": title, "messages": messages,
+                "created_at": datetime.now(timezone.utc),
+                "updated_at": datetime.now(timezone.utc)
+            })
+            return {"id": str(result.inserted_id), "title": title, "status": "created"}
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
 @app.delete("/api/conversations/{conv_id}")
 async def delete_conversation(conv_id: str):
-    if not db_pool:
+    if not db:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
-        async with db_pool.acquire() as conn:
-            await conn.execute("DELETE FROM conversations WHERE id = $1", conv_id)
+        from bson import ObjectId
+        await db.conversations.delete_one({"_id": ObjectId(conv_id)})
         return {"status": "deleted"}
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
@@ -2258,32 +2183,28 @@ def send_whatsapp_message(to_phone, message_body):
 @app.get("/api/marketing/guests")
 async def list_guests():
     """List all marketing guests"""
-    if not db_pool:
+    if not db:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
-        async with db_pool.acquire() as conn:
-            rows = await conn.fetch("""
-                SELECT id, name, phone, status, dossier_data, whatsapp_status,
-                       conversation_history, invited_at, last_interaction, created_at
-                FROM marketing_guests ORDER BY created_at DESC
-            """)
-            guests = []
-            for r in rows:
-                conv_hist = json.loads(r["conversation_history"]) if r["conversation_history"] else []
-                dossier = json.loads(r["dossier_data"]) if r["dossier_data"] else {}
-                guests.append({
-                    "id": str(r["id"]),
-                    "name": r["name"],
-                    "phone": r["phone"],
-                    "status": r["status"],
-                    "dossier_data": dossier,
-                    "whatsapp_status": r["whatsapp_status"],
-                    "conversation_history": conv_hist,
-                    "message_count": len(conv_hist),
-                    "invited_at": r["invited_at"].isoformat() if r["invited_at"] else None,
-                    "last_interaction": r["last_interaction"].isoformat() if r["last_interaction"] else None,
-                })
-            return {"guests": guests}
+        cursor = db.marketing_guests.find({}).sort("created_at", -1)
+        rows = await cursor.to_list(length=1000)
+        guests = []
+        for r in rows:
+            conv_hist = r.get("conversation_history", [])
+            dossier = r.get("dossier_data", {})
+            guests.append({
+                "id": str(r["_id"]),
+                "name": r["name"],
+                "phone": r["phone"],
+                "status": r.get("status", "novo"),
+                "dossier_data": dossier,
+                "whatsapp_status": r.get("whatsapp_status", "pending"),
+                "conversation_history": conv_hist,
+                "message_count": len(conv_hist),
+                "invited_at": r.get("invited_at", "").isoformat() if r.get("invited_at") else None,
+                "last_interaction": r.get("last_interaction", "").isoformat() if r.get("last_interaction") else None,
+            })
+        return {"guests": guests}
     except Exception as e:
         logger.error(f"List guests error: {e}")
         return JSONResponse({"error": str(e)}, status_code=500)
@@ -2293,35 +2214,32 @@ async def list_guests():
 @app.post("/api/marketing/guests/reanalyze")
 async def reanalyze_all_guests():
     """Re-analyze all guest dossiers using the improved AI prompt"""
-    if not db_pool:
+    if not db:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
         results = []
-        async with db_pool.acquire() as conn:
-            rows = await conn.fetch("""
-                SELECT id, name, conversation_history, dossier_data
-                FROM marketing_guests
-                WHERE conversation_history IS NOT NULL
-            """)
-            for r in rows:
-                conv_hist = json.loads(r["conversation_history"]) if r["conversation_history"] else []
-                guest_msgs = [m for m in conv_hist if m.get("from") == "guest"]
-                if not guest_msgs:
-                    results.append({"name": r["name"], "status": "skipped", "reason": "no guest messages"})
-                    continue
-                dossier = json.loads(r["dossier_data"]) if r["dossier_data"] else {}
-                analysis = await analyze_guest_response(r["name"], conv_hist, dossier)
-                if analysis:
-                    for key, value in analysis.items():
-                        if value is not None and value != "null" and value != [] and value != "":
-                            dossier[key] = value
-                    dossier["last_analysis"] = datetime.now(timezone.utc).isoformat()
-                    await conn.execute("""
-                        UPDATE marketing_guests SET dossier_data = $1::jsonb WHERE id = $2
-                    """, json.dumps(dossier, ensure_ascii=False), r["id"])
-                    results.append({"name": r["name"], "status": "updated", "fields": [k for k, v in analysis.items() if v and v != "null"]})
-                else:
-                    results.append({"name": r["name"], "status": "analysis_failed"})
+        cursor = db.marketing_guests.find({"conversation_history": {"$ne": None}})
+        rows = await cursor.to_list(length=1000)
+        for r in rows:
+            conv_hist = r.get("conversation_history", [])
+            guest_msgs = [m for m in conv_hist if m.get("from") == "guest"]
+            if not guest_msgs:
+                results.append({"name": r["name"], "status": "skipped", "reason": "no guest messages"})
+                continue
+            dossier = r.get("dossier_data", {})
+            analysis = await analyze_guest_response(r["name"], conv_hist, dossier)
+            if analysis:
+                for key, value in analysis.items():
+                    if value is not None and value != "null" and value != [] and value != "":
+                        dossier[key] = value
+                dossier["last_analysis"] = datetime.now(timezone.utc).isoformat()
+                await db.marketing_guests.update_one(
+                    {"_id": r["_id"]},
+                    {"$set": {"dossier_data": dossier}}
+                )
+                results.append({"name": r["name"], "status": "updated", "fields": [k for k, v in analysis.items() if v and v != "null"]})
+            else:
+                results.append({"name": r["name"], "status": "analysis_failed"})
         return {"results": results}
     except Exception as e:
         logger.error(f"Reanalyze error: {e}")
@@ -2331,7 +2249,7 @@ async def reanalyze_all_guests():
 @app.post("/api/marketing/guests")
 async def create_guest(request: Request):
     """Create a new marketing guest and send initial WhatsApp invitation"""
-    if not db_pool:
+    if not db:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
         data = await request.json()
@@ -2363,7 +2281,7 @@ async def create_guest(request: Request):
             "created_at": datetime.now(timezone.utc).isoformat()
         }
 
-        async with db_pool.acquire() as conn:
+        
             # Check if phone already exists
             existing = await conn.fetchrow(
                 "SELECT id, name FROM marketing_guests WHERE phone = $1", phone_e164
@@ -2406,7 +2324,7 @@ async def create_guest(request: Request):
         whatsapp_status = "sent" if send_result and not send_result.get("error") else "error"
         status = "convidado" if whatsapp_status == "sent" else "erro_envio"
 
-        async with db_pool.acquire() as conn:
+        
             await conn.execute("""
                 UPDATE marketing_guests
                 SET conversation_history = $1::jsonb, whatsapp_status = $2, status = $3
@@ -2432,10 +2350,10 @@ async def create_guest(request: Request):
 @app.get("/api/marketing/guests/{guest_id}")
 async def get_guest(guest_id: str):
     """Get full guest profile with conversation history"""
-    if not db_pool:
+    if not db:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
-        async with db_pool.acquire() as conn:
+        
             row = await conn.fetchrow(
                 "SELECT * FROM marketing_guests WHERE id = $1::uuid", guest_id
             )
@@ -2460,10 +2378,10 @@ async def get_guest(guest_id: str):
 @app.delete("/api/marketing/guests/{guest_id}")
 async def delete_guest(guest_id: str):
     """Delete a marketing guest"""
-    if not db_pool:
+    if not db:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
-        async with db_pool.acquire() as conn:
+        
             await conn.execute("DELETE FROM marketing_guests WHERE id = $1::uuid", guest_id)
         return {"status": "deleted"}
     except Exception as e:
@@ -2473,13 +2391,13 @@ async def delete_guest(guest_id: str):
 @app.post("/api/marketing/guests/{guest_id}/send")
 async def send_manual_message(guest_id: str, request: Request):
     """Manually send a WhatsApp message to a guest (or let AI generate one)"""
-    if not db_pool:
+    if not db:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
         data = await request.json()
         message_text = data.get("message", "").strip()
 
-        async with db_pool.acquire() as conn:
+        
             row = await conn.fetchrow(
                 "SELECT name, phone, conversation_history, dossier_data FROM marketing_guests WHERE id = $1::uuid",
                 guest_id
@@ -2541,10 +2459,10 @@ async def whatsapp_webhook(request: Request):
         if not from_number or not body:
             return Response(content="<Response></Response>", media_type="application/xml")
 
-        if not db_pool:
+        if not db:
             return Response(content="<Response></Response>", media_type="application/xml")
 
-        async with db_pool.acquire() as conn:
+        
             # Find guest by phone number
             row = await conn.fetchrow(
                 "SELECT id, name, phone, conversation_history, dossier_data, status FROM marketing_guests WHERE phone = $1",
@@ -2632,10 +2550,10 @@ async def sms_webhook(request: Request):
         if not from_number or not body:
             return Response(content="<Response></Response>", media_type="application/xml")
 
-        if not db_pool:
+        if not db:
             return Response(content="<Response></Response>", media_type="application/xml")
 
-        async with db_pool.acquire() as conn:
+        
             row = await conn.fetchrow(
                 "SELECT id, name, phone, conversation_history, dossier_data, status FROM marketing_guests WHERE phone = $1",
                 from_number
@@ -2705,10 +2623,10 @@ async def sms_webhook(request: Request):
 @app.post("/api/marketing/guests/{guest_id}/enrich")
 async def enrich_guest(guest_id: str):
     """Enrich guest profile with web search"""
-    if not db_pool:
+    if not db:
         return JSONResponse({"error": "Database not connected"}, status_code=500)
     try:
-        async with db_pool.acquire() as conn:
+        
             row = await conn.fetchrow(
                 "SELECT name, dossier_data FROM marketing_guests WHERE id = $1::uuid", guest_id
             )
@@ -2811,7 +2729,7 @@ async def whatsapp_incoming(request: Request):
 
         logger.info(f"WhatsApp incoming from {from_number} ({push_name}): {body}")
 
-        if not from_number or not body or not db_pool:
+        if not from_number or not body or not db:
             return {"status": "ignored"}
 
         # Normalize phone: WhatsApp may strip the 9th digit for Brazilian numbers
@@ -2840,7 +2758,7 @@ async def whatsapp_incoming(request: Request):
 
         logger.info(f"Phone variants to search: {phone_variants} (is_lid={is_lid})")
 
-        async with db_pool.acquire() as conn:
+        
             row = None
             for variant in phone_variants:
                 row = await conn.fetchrow(
