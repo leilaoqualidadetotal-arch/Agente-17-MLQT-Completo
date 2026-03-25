@@ -1,0 +1,107 @@
+{
+  "summary": "Completed comprehensive testing of 16th edition data rebuild (Iteration 9). All 18 backend tests passed (100%). All frontend tests passed. Data validation from MAPA GERAL DO LEILÃO ground truth successful. Bug fixes verified: Paulo de Tarso R$2,646,400 (was R$2,918,400), Dr. Sebastiao 495 animals (was 565), Hugo Andreani R$324,000 (was R$644,000).",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "passed_tests": [
+    "GET /api/health returns ok with db_connected: true",
+    "Login works with rodrigo@rcagropecuaria.com / qualidade2025",
+    "GET /api/profiles returns 42 buyer profiles",
+    "Paulo de Tarso 16th edition: R$2,646,400, 11 lots, 830 animals (BUG FIXED from R$2,918,400)",
+    "Paulo de Tarso has both 14th and 16th editions",
+    "Dr. Sebastiao 16th edition: R$1,947,400, 11 lots, 495 animals (BUG FIXED from 565 animals)",
+    "Hugo Andreani 16th edition: R$324,000, 1 lot, 100 animals (BUG FIXED from R$644,000)",
+    "Diego Mauricio has 14th edition: R$1,165,500",
+    "Diego Mauricio has 16th edition: R$309,200",
+    "Jaques Rodrigues has 14th edition: R$451,500",
+    "Jaques Rodrigues has 16th edition: R$584,000",
+    "No profile has 17th edition data (empty edition removed)",
+    "Andre Nascimento profile deleted (was bad data)",
+    "Cassio Eduardo de Oliveira profile exists (new)",
+    "Euripedes Jose da Silva profile exists (new)",
+    "Sandra Marcia do Carmo profile exists (new)",
+    "16th edition lots have required fields: lot_number, quantity, breed, sex, weight_kg, age_months, total_value, origin_farm, seller",
+    "PDF export returns valid PDF for Paulo de Tarso",
+    "Frontend sidebar shows 42 compradores",
+    "Frontend dossier view shows correct Paulo de Tarso data",
+    "Frontend lots table has columns: Lote, Qtd, Raca, Sexo, Peso @, R$/@, Total, Origem",
+    "Frontend PDF download button present"
+  ],
+  "test_report_links": [
+    "/app/backend/tests/test_16th_edition_rebuild.py",
+    "/app/test_reports/pytest/pytest_16th_edition_rebuild.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [],
+  "updated_files": [
+    "/app/backend/tests/test_16th_edition_rebuild.py"
+  ],
+  "success_rate": {
+    "backend": "100% (18/18 tests passed)",
+    "frontend": "100% (all UI components and interactions working)"
+  },
+  "test_credentials": {
+    "existing_user": "rodrigo@rcagropecuaria.com / qualidade2025"
+  },
+  "seed_data_creation": "No new seed data created - tested existing rebuilt data from MAPA GERAL",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "16th edition data rebuild completed successfully from MAPA GERAL DO LEILÃO ground truth. 42 profiles exist. Bug fixes verified: Paulo de Tarso R$2,646,400 (was R$2,918,400), Dr. Sebastiao 495 animals (was 565), Hugo Andreani R$324,000 (was R$644,000). 9 new profiles created from MAPA GERAL. 14 bad RAG memories deleted. Empty 17th edition removed from Paulo de Tarso. 16th edition lots have weight_kg, age_months, origin_farm from PRE-APARTACAO spreadsheet for RC lots (1-45). External lots (46-60) have seller info but no weight data. 14th edition lot data uses weight_at (arroba) not weight_kg.",
+  "verified_features": {
+    "bug_fixes": {
+      "paulo_tarso_16th": {
+        "before": "R$2,918,400",
+        "after": "R$2,646,400",
+        "lots": 11,
+        "animals": 830
+      },
+      "dr_sebastiao_16th": {
+        "before": "565 animals",
+        "after": "495 animals",
+        "invested": 1947400,
+        "lots": 11
+      },
+      "hugo_andreani_16th": {
+        "before": "R$644,000",
+        "after": "R$324,000",
+        "lots": 1,
+        "animals": 100
+      }
+    },
+    "multi_edition_profiles": {
+      "paulo_tarso": [14, 16],
+      "diego_mauricio": [14, 16],
+      "jaques_rodrigues": [14, 16],
+      "hugo_andreani": [14, 16]
+    },
+    "new_profiles_created": [
+      "Cassio Eduardo de Oliveira",
+      "Euripedes Jose da Silva",
+      "Sandra Marcia do Carmo",
+      "Mineira Florestal e Pecuaria Ltda",
+      "Geraldo Jose Melo Filho",
+      "Pedro Salvo",
+      "Paulo Cesar Rabelo",
+      "Glemes Antonio Coimbra Fidelis",
+      "Mateus Rodrigues"
+    ],
+    "deleted_profiles": [
+      "Andre Nascimento (bad data)"
+    ],
+    "17th_edition_removed": true,
+    "total_profiles": 42,
+    "lot_fields_16th": ["lot_number", "quantity", "breed", "sex", "weight_kg", "age_months", "total_value", "origin_farm", "seller", "price_per_animal"],
+    "frontend_components": {
+      "sidebar_buyers_count": "42 compradores",
+      "dossier_view": "working",
+      "lots_table_columns": ["Lote", "Qtd", "Raca", "Sexo", "Peso @", "R$/@", "Total", "Origem"],
+      "pdf_export": "working"
+    }
+  }
+}
