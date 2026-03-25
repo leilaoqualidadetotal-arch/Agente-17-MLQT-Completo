@@ -13,7 +13,7 @@ const TOOL_INFO = {
   addMarketingGuest: { label: 'Adicionando convidado', Icon: UserPlus },
   listMarketingGuests: { label: 'Listando convidados', Icon: Users },
   getGuestDetails: { label: 'Buscando perfil do convidado', Icon: MessageCircle },
-  sendGuestMessage: { label: 'Enviando WhatsApp', Icon: Send },
+  sendGuestMessage: { label: 'Enviando mensagem', Icon: Send },
 };
 
 export function ToolStatus({ tools }) {

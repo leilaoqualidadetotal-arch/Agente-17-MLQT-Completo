@@ -22,19 +22,19 @@ export function AddGuestModal({ onSubmit, onClose }) {
     <div className="modal-overlay" onClick={onClose} data-testid="add-guest-modal">
       <div className="modal-card" onClick={e => e.stopPropagation()}>
         <h3 className="modal-title"><UserPlus size={18} /> Novo Convidado</h3>
-        <p className="modal-desc">Insira o nome e WhatsApp do convidado. O Agente 17 enviara uma mensagem personalizada de convite.</p>
+        <p className="modal-desc">Insira o nome e telefone do convidado. O Agente 17 enviara uma mensagem personalizada de convite.</p>
         <form onSubmit={handleSubmit} className="modal-form">
           <label className="modal-label">Nome completo</label>
           <input value={name} onChange={e => setName(e.target.value)} placeholder="Ex: Joao da Silva"
             className="auth-input" required data-testid="guest-name-input" />
-          <label className="modal-label">WhatsApp (com DDD)</label>
-          <input value={phone} onChange={e => setPhone(e.target.value)} placeholder="Ex: 38999991234"
+          <label className="modal-label">Telefone (com DDD)</label>
+          <input value={phone} onChange={e => setPhone(e.target.value)} placeholder="Ex: 31999991234"
             className="auth-input" required data-testid="guest-phone-input" />
           {error && <div className="auth-error" data-testid="guest-error">{error}</div>}
           <div className="modal-actions">
             <button type="button" className="modal-cancel" onClick={onClose}>Cancelar</button>
             <button type="submit" className="auth-submit" disabled={loading || !name.trim() || !phone.trim()} data-testid="guest-submit">
-              {loading ? <Loader2 size={14} className="spin" /> : <><Send size={14} /> Convidar via WhatsApp</>}
+              {loading ? <Loader2 size={14} className="spin" /> : <><Send size={14} /> Convidar</>}
             </button>
           </div>
         </form>
@@ -139,7 +139,7 @@ export function GuestView({ guest, onBack, onRefresh }) {
 
         <div style={{ flex: '1 1 360px', minWidth: 300 }}>
           <div className="dossier-card" data-testid="guest-conversation">
-            <div className="card-header"><MessageCircle size={15} /> Conversa WhatsApp</div>
+            <div className="card-header"><MessageCircle size={15} /> Conversa</div>
             <div className="card-body guest-chat-body">
               {conv.length === 0 && <span className="card-empty">Nenhuma mensagem ainda</span>}
               {conv.map((msg, i) => (

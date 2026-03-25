@@ -39,6 +39,8 @@ JWT_SECRET = os.environ.get("JWT_SECRET")
 TWILIO_ACCOUNT_SID = os.environ.get("TWILIO_ACCOUNT_SID")
 TWILIO_AUTH_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN")
 TWILIO_WHATSAPP_NUMBER = os.environ.get("TWILIO_WHATSAPP_NUMBER", "+14155238886")
+TWILIO_PHONE_NUMBER = os.environ.get("TWILIO_PHONE_NUMBER")
+MESSAGING_CHANNEL = os.environ.get("MESSAGING_CHANNEL", "sms").lower()
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
@@ -1063,7 +1065,20 @@ app.add_middleware(
 
 @app.get("/api/health")
 async def health():
-    return {"status": "ok", "agent": "Agente 17 MLQT", "db_connected": db_pool is not None}
+    channel = MESSAGING_CHANNEL
+    channel_ready = False
+    if channel == "whatsapp":
+        channel_ready = bool(twilio_client and TWILIO_WHATSAPP_NUMBER)
+    else:
+        channel_ready = bool(twilio_client and TWILIO_PHONE_NUMBER)
+    return {
+        "status": "ok",
+        "agent": "Agente 17 MLQT",
+        "db_connected": db_pool is not None,
+        "messaging_channel": channel,
+        "messaging_ready": channel_ready,
+        "twilio_configured": twilio_client is not None
+    }
 
 
 def create_token(user_id, email, name, role):
@@ -1839,22 +1854,39 @@ IMPORTANTE: Retorne APENAS o JSON, sem markdown ou texto adicional."""
         return None
 
 
-def send_whatsapp_message(to_phone, message_body):
-    """Send WhatsApp message via Twilio"""
+def send_message(to_phone, message_body):
+    """Send message via configured channel (SMS or WhatsApp)"""
     if not twilio_client:
         logger.error("Twilio client not initialized")
-        return None
+        return {"error": "Twilio nao configurado"}
+
     try:
-        message = twilio_client.messages.create(
-            from_=f"whatsapp:{TWILIO_WHATSAPP_NUMBER}",
-            to=f"whatsapp:{to_phone}",
-            body=message_body
-        )
-        logger.info(f"WhatsApp sent to {to_phone}: SID={message.sid}, status={message.status}")
+        if MESSAGING_CHANNEL == "whatsapp" and TWILIO_WHATSAPP_NUMBER:
+            message = twilio_client.messages.create(
+                from_=f"whatsapp:{TWILIO_WHATSAPP_NUMBER}",
+                to=f"whatsapp:{to_phone}",
+                body=message_body
+            )
+            logger.info(f"WhatsApp sent to {to_phone}: SID={message.sid}, status={message.status}")
+        elif TWILIO_PHONE_NUMBER:
+            message = twilio_client.messages.create(
+                from_=TWILIO_PHONE_NUMBER,
+                to=to_phone,
+                body=message_body
+            )
+            logger.info(f"SMS sent to {to_phone}: SID={message.sid}, status={message.status}")
+        else:
+            logger.error(f"No Twilio number configured for channel={MESSAGING_CHANNEL}")
+            return {"error": f"Numero Twilio nao configurado. Defina TWILIO_PHONE_NUMBER no .env"}
         return {"sid": message.sid, "status": message.status}
     except Exception as e:
-        logger.error(f"Twilio send error: {e}")
+        logger.error(f"Twilio send error ({MESSAGING_CHANNEL}): {e}")
         return {"error": str(e)}
+
+
+def send_whatsapp_message(to_phone, message_body):
+    """Backward-compatible wrapper - routes to unified send_message"""
+    return send_message(to_phone, message_body)
 
 
 @app.get("/api/marketing/guests")
@@ -2177,6 +2209,90 @@ async def whatsapp_webhook(request: Request):
         return Response(content="<Response></Response>", media_type="application/xml")
     except Exception as e:
         logger.error(f"WhatsApp webhook error: {e}")
+        return Response(content="<Response></Response>", media_type="application/xml")
+
+
+@app.post("/api/webhook/sms")
+async def sms_webhook(request: Request):
+    """Receive incoming SMS messages from Twilio webhook"""
+    try:
+        form_data = await request.form()
+        from_number = form_data.get("From", "")
+        body = form_data.get("Body", "").strip()
+        message_sid = form_data.get("MessageSid", "")
+
+        logger.info(f"SMS incoming from {from_number}: {body}")
+
+        if not from_number or not body:
+            return Response(content="<Response></Response>", media_type="application/xml")
+
+        if not db_pool:
+            return Response(content="<Response></Response>", media_type="application/xml")
+
+        async with db_pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT id, name, phone, conversation_history, dossier_data, status FROM marketing_guests WHERE phone = $1",
+                from_number
+            )
+
+            if not row:
+                logger.warning(f"Unknown SMS sender: {from_number}")
+                return Response(content="<Response></Response>", media_type="application/xml")
+
+            guest_id = str(row["id"])
+            guest_name = row["name"]
+            conv_hist = json.loads(row["conversation_history"]) if row["conversation_history"] else []
+            dossier = json.loads(row["dossier_data"]) if row["dossier_data"] else {}
+
+            conv_hist.append({
+                "from": "guest",
+                "text": body,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "twilio_sid": message_sid,
+                "channel": "sms"
+            })
+
+            reply_text = await generate_whatsapp_reply(guest_name, from_number, conv_hist, dossier)
+
+            if reply_text:
+                send_result = send_message(from_number, reply_text)
+                conv_hist.append({
+                    "from": "agent",
+                    "text": reply_text,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "twilio_sid": send_result.get("sid") if send_result else None,
+                    "twilio_status": send_result.get("status") if send_result else "error",
+                    "channel": "sms"
+                })
+
+            guest_msgs = [m for m in conv_hist if m.get("from") == "guest"]
+            if len(guest_msgs) >= 2 and len(guest_msgs) % 2 == 0:
+                analysis = await analyze_guest_response(guest_name, conv_hist, dossier)
+                if analysis:
+                    for key, value in analysis.items():
+                        if value and value != "null" and value != []:
+                            dossier[key] = value
+                    dossier["last_analysis"] = datetime.now(timezone.utc).isoformat()
+
+            new_status = row["status"]
+            if len(guest_msgs) >= 1:
+                new_status = "em_conversa"
+            if len(guest_msgs) >= 3:
+                new_status = "engajado"
+            if dossier.get("nivel_interesse") == "alto":
+                new_status = "qualificado"
+
+            await conn.execute("""
+                UPDATE marketing_guests
+                SET conversation_history = $1::jsonb, dossier_data = $2::jsonb,
+                    last_interaction = NOW(), whatsapp_status = 'active', status = $3
+                WHERE id = $4::uuid
+            """, json.dumps(conv_hist, ensure_ascii=False),
+                json.dumps(dossier, ensure_ascii=False), new_status, guest_id)
+
+        return Response(content="<Response></Response>", media_type="application/xml")
+    except Exception as e:
+        logger.error(f"SMS webhook error: {e}")
         return Response(content="<Response></Response>", media_type="application/xml")
 
 
