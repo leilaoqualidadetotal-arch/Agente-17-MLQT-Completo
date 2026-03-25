@@ -2534,7 +2534,11 @@ async def whatsapp_incoming(request: Request):
 
         # Normalize phone: WhatsApp may strip the 9th digit for Brazilian numbers
         # DB has +5531999394759, WhatsApp sends 553199394759
-        clean_num = from_number.replace("+", "").replace("-", "").replace(" ", "")
+        # Also handle LID (Linked ID): WhatsApp internal IDs like 180281755566083@lid
+        clean_num = from_number.replace("+", "").replace("-", "").replace(" ", "").replace("@lid", "")
+
+        # Detect if this is a LID (not a real phone number)
+        is_lid = "@lid" in from_number or (len(clean_num) > 13 and not clean_num.startswith("55"))
 
         # Build variants: with/without +, with/without extra 9 for BR mobile
         phone_variants = [clean_num, f"+{clean_num}"]
@@ -2552,7 +2556,7 @@ async def whatsapp_incoming(request: Request):
             phone_variants.append(f"+55{ddd}{rest}")
             phone_variants.append(f"55{ddd}{rest}")
 
-        logger.info(f"Phone variants to search: {phone_variants}")
+        logger.info(f"Phone variants to search: {phone_variants} (is_lid={is_lid})")
 
         async with db_pool.acquire() as conn:
             row = None
@@ -2565,12 +2569,28 @@ async def whatsapp_incoming(request: Request):
                     logger.info(f"Guest found with variant: {variant} -> {row['name']}")
                     break
 
+            # If not found by phone and we have pushName, try matching by name
+            if not row and push_name and is_lid:
+                logger.info(f"Phone lookup failed for LID, trying by pushName: {push_name}")
+                row = await conn.fetchrow(
+                    "SELECT id, name, phone, conversation_history, dossier_data, status FROM marketing_guests WHERE LOWER(name) LIKE LOWER($1) OR LOWER(name) LIKE LOWER($2)",
+                    f"%{push_name}%", f"%{push_name.split()[0]}%" if push_name else "%"
+                )
+                if row:
+                    logger.info(f"Guest found by pushName '{push_name}' -> {row['name']}")
+                    # Save LID mapping for future lookups
+                    from_number_for_reply = row['phone']
+                else:
+                    logger.warning(f"Guest not found by pushName '{push_name}' either")
+
             if not row:
                 logger.warning(f"Unknown WhatsApp sender: {from_number} (tried: {phone_variants})")
                 return {"status": "unknown_sender"}
 
             guest_id = str(row["id"])
             guest_name = row["name"]
+            # Use the guest's stored phone for replies (handles LID case)
+            reply_phone = row["phone"]
             conv_hist = json.loads(row["conversation_history"]) if row["conversation_history"] else []
             dossier = json.loads(row["dossier_data"]) if row["dossier_data"] else {}
 
@@ -2583,10 +2603,10 @@ async def whatsapp_incoming(request: Request):
                 "channel": "whatsapp"
             })
 
-            reply_text = await generate_whatsapp_reply(guest_name, from_number, conv_hist, dossier)
+            reply_text = await generate_whatsapp_reply(guest_name, reply_phone, conv_hist, dossier)
 
             if reply_text:
-                send_result = await send_message_async(f"+{from_number}", reply_text)
+                send_result = await send_message_async(reply_phone, reply_text)
                 conv_hist.append({
                     "from": "agent",
                     "text": reply_text,

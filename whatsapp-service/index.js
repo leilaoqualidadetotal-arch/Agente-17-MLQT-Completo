@@ -17,6 +17,8 @@ let connectedNumber = null;
 const processedMessages = new Set();
 // Track: messages sent by our API (to prevent echo)
 const sentBySystem = new Set();
+// Map: LID -> real phone number (populated when we send messages)
+const lidToPhone = new Map();
 
 const client = new Client({
   authStrategy: new LocalAuth({ dataPath: SESSION_DIR }),
@@ -90,10 +92,60 @@ client.on('message', async (msg) => {
   if (msg.from.endsWith('@g.us') || msg.from === 'status@broadcast') return;
   if (!msg.body?.trim()) return;
 
-  const phone = msg.from.replace('@c.us', '');
+  let phone = msg.from.replace('@c.us', '');
   const msgId = msg.id?._serialized || msg.id?.id || String(Date.now());
   const text = msg.body.trim();
   const pushName = msg._data?.notifyName || '';
+
+  // Handle WhatsApp LID (Linked ID) - internal IDs that are NOT phone numbers
+  // Example: 180281755566083@lid instead of 5538999932883@c.us
+  if (msg.from.includes('@lid')) {
+    phone = phone.replace('@lid', '');
+    console.log(`[WA] LID detectado: ${msg.from} - tentando resolver telefone real...`);
+    try {
+      const contact = await msg.getContact();
+      if (contact && contact.number) {
+        phone = contact.number.replace(/\D/g, '');
+        console.log(`[WA] LID resolvido via getContact(): ${phone}`);
+      } else if (contact && contact.id && contact.id.user) {
+        const userId = contact.id.user;
+        // If the user ID looks like a phone number (starts with country code)
+        if (/^\d{10,15}$/.test(userId) && !msg.from.includes(userId)) {
+          phone = userId;
+          console.log(`[WA] LID resolvido via contact.id.user: ${phone}`);
+        }
+      }
+    } catch(e) {
+      console.log(`[WA] Nao conseguiu resolver LID via contact: ${e.message}`);
+    }
+
+    // If still a LID number, try our local mapping
+    if (phone === msg.from.replace('@lid', '')) {
+      const lidNum = msg.from.replace('@lid', '');
+      if (lidToPhone.has(lidNum)) {
+        phone = lidToPhone.get(lidNum);
+        console.log(`[WA] LID resolvido via mapeamento local: ${phone}`);
+      }
+    }
+
+    // If still a LID number, try to find via chat
+    if (phone === msg.from.replace('@lid', '')) {
+      try {
+        const chat = await msg.getChat();
+        if (chat && chat.id && chat.id.user) {
+          const chatUser = chat.id.user;
+          if (/^\d{10,15}$/.test(chatUser)) {
+            phone = chatUser;
+            console.log(`[WA] LID resolvido via chat.id.user: ${phone}`);
+          }
+        }
+      } catch(e) {
+        console.log(`[WA] Nao conseguiu resolver LID via chat: ${e.message}`);
+      }
+    }
+
+    console.log(`[WA] Telefone final para LID: ${phone} (original: ${msg.from})`);
+  }
 
   console.log(`[WA] RECEBIDA de +${phone} (${pushName}): "${text.substring(0, 100)}"`);
   await forwardToBackend(phone, text, pushName, msgId);
@@ -157,6 +209,15 @@ app.post('/send', async (req, res) => {
     const sentId = sentMsg.id?._serialized || '';
     sentBySystem.add(sentId);
     setTimeout(() => sentBySystem.delete(sentId), 120000);
+
+    // Save LID -> phone mapping from the sent message
+    // The message ID contains the recipient's LID if they use one
+    const recipientId = sentMsg.to || '';
+    if (recipientId.includes('@lid')) {
+      const lid = recipientId.replace('@lid', '');
+      lidToPhone.set(lid, cleanPhone);
+      console.log(`[WA] Mapeamento LID salvo: ${lid} -> ${cleanPhone}`);
+    }
 
     console.log(`[WA] API ENVIOU para +${cleanPhone}`);
     res.json({ success: true, messageId: sentId, status: 'sent', to: cleanPhone });
