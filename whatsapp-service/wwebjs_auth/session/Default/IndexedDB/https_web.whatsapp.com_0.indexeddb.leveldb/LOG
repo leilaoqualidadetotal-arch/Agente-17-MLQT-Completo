@@ -396,3 +396,21 @@
 2026/03/25-12:16:37.221 2d11 Level-0 table #1394: started
 2026/03/25-12:16:37.233 2d11 Level-0 table #1394: 1157923 bytes OK
 2026/03/25-12:16:37.234 2d11 Delete type=0 #1362
+2026/03/25-12:17:48.805 2d13 Compacting 1@0 + 0@1 files
+2026/03/25-12:17:48.814 2d13 Generated table #1395@0: 10263 keys, 157288 bytes
+2026/03/25-12:17:48.819 2d13 Generated table #1396@0: 2523 keys, 188793 bytes
+2026/03/25-12:17:48.821 2d13 Generated table #1397@0: 76 keys, 4771 bytes
+2026/03/25-12:17:48.821 2d13 Compacted 1@0 + 0@1 files => 350852 bytes
+2026/03/25-12:17:48.823 2d13 compacted to: files[ 0 3 31 0 0 0 0 ]
+2026/03/25-12:17:48.824 2d13 Delete type=2 #1394
+2026/03/25-12:18:54.637 2d11 Level-0 table #1399: started
+2026/03/25-12:18:54.649 2d11 Level-0 table #1399: 1250649 bytes OK
+2026/03/25-12:18:54.651 2d11 Delete type=0 #1393
+2026/03/25-12:19:49.765 2d18 Compacting 1@0 + 2@1 files
+2026/03/25-12:19:49.778 2d18 Generated table #1400@0: 19319 keys, 311694 bytes
+2026/03/25-12:19:49.785 2d18 Generated table #1401@0: 2533 keys, 190321 bytes
+2026/03/25-12:19:49.785 2d18 Compacted 1@0 + 2@1 files => 502015 bytes
+2026/03/25-12:19:49.786 2d18 compacted to: files[ 0 3 31 0 0 0 0 ]
+2026/03/25-12:19:49.786 2d18 Delete type=2 #1395
+2026/03/25-12:19:49.786 2d18 Delete type=2 #1399
+2026/03/25-12:19:49.787 2d18 Delete type=2 #1396
