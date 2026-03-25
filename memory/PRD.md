@@ -1,63 +1,58 @@
 # Agente 17 - PRD (Product Requirements Document)
 
 ## Problema Original
-Ferramenta de inteligencia de mercado e marketing para empresa de leiloes de gado (RC Agropecuaria). Sistema inteligente para analise de compradores, gestao de dossies e marketing via WhatsApp.
+Ferramenta de inteligencia de mercado e marketing para empresa de leiloes de gado (RC Agropecuaria). Sistema inteligente para analise de compradores, gestao de dossies e marketing via mensagens (SMS/WhatsApp).
 
 ## Personas
 - **Operador de Leilao**: Usa o chat para consultas, analisa dossies de compradores
-- **Marketing**: Adiciona convidados, acompanha conversas WhatsApp automaticas, tudo pelo chat
+- **Marketing**: Gerencia convidados inteiramente pelo chat, acompanha conversas automaticas
 
 ## Stack Tecnica
 - **Backend**: FastAPI (Python), Supabase (PostgreSQL + pgvector)
 - **Frontend**: React, CSS customizado
-- **IA**: OpenAI GPT-4o com tool-calling + RAG
-- **Integracao**: Twilio WhatsApp, Tavily Search
+- **IA**: OpenAI GPT-4o com tool-calling + RAG (10 ferramentas)
+- **Mensageria**: Twilio SMS (produção) / WhatsApp (configuravel via .env)
+- **Busca**: Tavily Search API
 - **Auth**: JWT com passlib
 
 ## Funcionalidades Implementadas
 
 ### Core (Completo)
 - Sistema de autenticacao (login/registro) com JWT
-- Chat com IA (GPT-4o) com streaming e tool-calling
+- Chat com IA (GPT-4o) com streaming e tool-calling (multi-round, ate 5 rodadas)
 - Sistema RAG com embeddings e busca vetorial
 - Upload e processamento de documentos (PDF, Excel)
 - Sistema de dossies multi-edicao para compradores (14o e 16o leiloes)
 - Enriquecimento web via Tavily Search
 
-### Marketing WhatsApp (Completo)
-- Aba "Marketing" no sidebar com lista de convidados
-- Modal para adicionar novos convidados (nome + telefone)
-- Integracao Twilio para envio/recebimento de mensagens WhatsApp
-- Conversas automaticas com IA (agente criativo e adaptativo)
-- Dossie automatico construido a partir das respostas do convidado
-- Webhook para receber mensagens incoming
-- Visualizacao completa do perfil e conversa do convidado (GuestView)
+### Marketing via Chat - 10 Tools IA (Completo)
+- `searchWeb` - Pesquisa na web
+- `getMarketTrends` - Cotacoes do mercado
+- `generateBuyerDossier` - Gera dossie de comprador
+- `saveMemory` - Salva na memoria
+- `recallMemory` - Busca na memoria
+- `updateBuyerDossier` - Atualiza dossie de comprador
+- `addMarketingGuest` - Cria convidado + envia SMS automatico
+- `listMarketingGuests` - Lista todos convidados com status
+- `getGuestDetails` - Perfil completo + conversa
+- `sendGuestMessage` - Envia SMS personalizado
 
-### Marketing via Chat - Tools IA (Completo - 25/03/2026)
-- `addMarketingGuest` - Cria convidado e envia convite WhatsApp automaticamente
-- `listMarketingGuests` - Lista todos convidados com status e perfil
-- `getGuestDetails` - Busca perfil completo e conversa WhatsApp
-- `sendGuestMessage` - Envia mensagem WhatsApp personalizada
-- Multi-round tool calls (ate 5 rodadas) para operacoes compostas
-- SYSTEM_PROMPT atualizado com instrucoes de marketing
+### Mensageria (Completo - SMS Producao)
+- Numero Twilio SMS: +13185798625 (comprado automaticamente)
+- Canal configuravel via MESSAGING_CHANNEL (sms/whatsapp)
+- Webhook SMS: /api/webhook/sms
+- Webhook WhatsApp: /api/webhook/whatsapp
+- Conversas automaticas com IA
+- Dossie automatico construido a partir das respostas
+- SMS confirmado entregue para numeros brasileiros
 
-### Frontend (Refatorado)
+### Frontend (Completo)
 - Componentes modulares: AuthScreen, Sidebar, DossierView, GuestView, ChatComponents
-- Hook customizado useStreamChat para logica do chat
+- Hook customizado useStreamChat
 - Layout responsivo com sidebar colapsavel
-- Tool indicators para todas as 10 ferramentas da IA
-
-## Bugs Corrigidos (25/03/2026)
-- **GuestView nao renderizava**: Classe CSS `.main-area` e 15+ outras faltando
-- **Chat single-round**: Refatorado para suportar multi-round tool calls
+- Labels atualizados para SMS (sem referencias a WhatsApp)
 
 ## Backlog Priorizado
-
-### P1 - Proximo
-- Migrar Twilio Sandbox para WhatsApp Business API (numero proprio)
-  - Registrar numero no Twilio Console → Messaging → WhatsApp Senders
-  - Criar message templates aprovados pelo WhatsApp
-  - Atualizar TWILIO_WHATSAPP_NUMBER no .env
 
 ### P2 - Medio Prazo
 - Enriquecimento web proativo para compradores e convidados
@@ -65,14 +60,14 @@ Ferramenta de inteligencia de mercado e marketing para empresa de leiloes de gad
 
 ### P3 - Futuro
 - Dashboard de marketing com metricas
-- Score de propensao de compra baseado em conversas WhatsApp
+- Score de propensao de compra baseado em conversas
+- Migrar para WhatsApp Business API quando Facebook Business estiver disponivel
 
 ## Credenciais de Teste
 - test@test.com / test
-- rodrigo@rcagropecuaria.com / qualidade2025
 
-## Nota sobre Twilio
-Atualmente usando Twilio Sandbox (+14155238886). Para producao, usuario precisa:
-1. Registrar numero WhatsApp Business no Twilio
-2. Criar templates de mensagem
-3. Atualizar TWILIO_WHATSAPP_NUMBER
+## Configuracao Twilio
+- TWILIO_PHONE_NUMBER=+13185798625 (SMS)
+- MESSAGING_CHANNEL=sms
+- Webhook SMS: /api/webhook/sms (configurado automaticamente no Twilio)
+- Custo: ~$0.06/SMS + $1.15/mes pelo numero
