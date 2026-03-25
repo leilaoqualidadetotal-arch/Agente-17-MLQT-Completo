@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 
 import openai
 from tavily import AsyncTavilyClient
+import httpx
 import asyncpg
 import pdfplumber
 import openpyxl
@@ -40,7 +41,8 @@ TWILIO_ACCOUNT_SID = os.environ.get("TWILIO_ACCOUNT_SID")
 TWILIO_AUTH_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN")
 TWILIO_WHATSAPP_NUMBER = os.environ.get("TWILIO_WHATSAPP_NUMBER", "+14155238886")
 TWILIO_PHONE_NUMBER = os.environ.get("TWILIO_PHONE_NUMBER")
-MESSAGING_CHANNEL = os.environ.get("MESSAGING_CHANNEL", "sms").lower()
+MESSAGING_CHANNEL = os.environ.get("MESSAGING_CHANNEL", "whatsapp").lower()
+WHATSAPP_SERVICE_URL = os.environ.get("WHATSAPP_SERVICE_URL", "http://localhost:8085")
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
@@ -788,7 +790,7 @@ async def tool_add_marketing_guest(guest_name, phone, context=""):
             first_message = f"Ola {guest_name}! Aqui e o Agente 17 da RC Agropecuaria. Rodrigo Canabrava gostaria de convida-lo pessoalmente para o 17o Mega Leilao Qualidade Total, dia 20 de junho na Fazenda Villa Canabrava em Bocaiuva-MG. Sera um prazer te-lo conosco! Posso te contar mais sobre o evento?"
 
         # Send via WhatsApp
-        send_result = send_whatsapp_message(phone_e164, first_message)
+        send_result = await send_message_async(phone_e164, first_message)
 
         conv_entry = {
             "from": "agent",
@@ -971,7 +973,7 @@ async def tool_send_guest_message(guest_name, custom_message=""):
                 message = f"Ola {name}! Estamos ansiosos para te ver no 17o Mega Leilao Qualidade Total. Tem alguma duvida sobre o evento?"
 
         # Send via WhatsApp
-        send_result = send_whatsapp_message(phone, message)
+        send_result = await send_message_async(phone, message)
         whatsapp_ok = send_result and not send_result.get("error")
 
         conv_entry = {
@@ -1066,17 +1068,24 @@ app.add_middleware(
 @app.get("/api/health")
 async def health():
     channel = MESSAGING_CHANNEL
-    channel_ready = False
-    if channel == "whatsapp":
-        channel_ready = bool(twilio_client and TWILIO_WHATSAPP_NUMBER)
-    else:
-        channel_ready = bool(twilio_client and TWILIO_PHONE_NUMBER)
+    wa_status = "unknown"
+    wa_number = None
+    try:
+        async with httpx.AsyncClient(timeout=3) as client:
+            resp = await client.get(f"{WHATSAPP_SERVICE_URL}/status")
+            wa_data = resp.json()
+            wa_status = wa_data.get("status", "unknown")
+            wa_number = wa_data.get("number")
+    except Exception:
+        wa_status = "service_offline"
+
     return {
         "status": "ok",
         "agent": "Agente 17 MLQT",
         "db_connected": db_pool is not None,
         "messaging_channel": channel,
-        "messaging_ready": channel_ready,
+        "whatsapp_status": wa_status,
+        "whatsapp_number": wa_number,
         "twilio_configured": twilio_client is not None
     }
 
@@ -1854,39 +1863,82 @@ IMPORTANTE: Retorne APENAS o JSON, sem markdown ou texto adicional."""
         return None
 
 
-def send_message(to_phone, message_body):
-    """Send message via configured channel (SMS or WhatsApp)"""
-    if not twilio_client:
-        logger.error("Twilio client not initialized")
-        return {"error": "Twilio nao configurado"}
+async def send_message_async(to_phone, message_body):
+    """Send message via WhatsApp (Baileys service) or SMS (Twilio) based on config"""
+    # Try WhatsApp service first (Baileys)
+    if MESSAGING_CHANNEL == "whatsapp":
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                # Check connection
+                status_resp = await client.get(f"{WHATSAPP_SERVICE_URL}/status")
+                status = status_resp.json()
+                if status.get("connected"):
+                    clean_phone = to_phone.replace("+", "").replace("-", "").replace(" ", "")
+                    resp = await client.post(f"{WHATSAPP_SERVICE_URL}/send", json={
+                        "phone": clean_phone,
+                        "message": message_body
+                    })
+                    result = resp.json()
+                    if result.get("success"):
+                        logger.info(f"WhatsApp enviado para {to_phone}: msgId={result.get('messageId')}")
+                        return {"sid": result.get("messageId"), "status": "sent", "channel": "whatsapp"}
+                    else:
+                        logger.error(f"WhatsApp send error: {result.get('error')}")
+                        return {"error": result.get("error", "Erro ao enviar"), "channel": "whatsapp"}
+                else:
+                    logger.warning(f"WhatsApp nao conectado (status: {status.get('status')})")
+                    return {"error": "WhatsApp nao conectado. Escaneie o QR Code nas configuracoes.", "channel": "whatsapp"}
+        except Exception as e:
+            logger.error(f"WhatsApp service error: {e}")
+            return {"error": f"Servico WhatsApp indisponivel: {str(e)}", "channel": "whatsapp"}
 
-    try:
-        if MESSAGING_CHANNEL == "whatsapp" and TWILIO_WHATSAPP_NUMBER:
-            message = twilio_client.messages.create(
-                from_=f"whatsapp:{TWILIO_WHATSAPP_NUMBER}",
-                to=f"whatsapp:{to_phone}",
-                body=message_body
-            )
-            logger.info(f"WhatsApp sent to {to_phone}: SID={message.sid}, status={message.status}")
-        elif TWILIO_PHONE_NUMBER:
+    # Fallback: SMS via Twilio
+    if TWILIO_PHONE_NUMBER and twilio_client:
+        try:
             message = twilio_client.messages.create(
                 from_=TWILIO_PHONE_NUMBER,
                 to=to_phone,
                 body=message_body
             )
-            logger.info(f"SMS sent to {to_phone}: SID={message.sid}, status={message.status}")
-        else:
-            logger.error(f"No Twilio number configured for channel={MESSAGING_CHANNEL}")
-            return {"error": f"Numero Twilio nao configurado. Defina TWILIO_PHONE_NUMBER no .env"}
-        return {"sid": message.sid, "status": message.status}
-    except Exception as e:
-        logger.error(f"Twilio send error ({MESSAGING_CHANNEL}): {e}")
-        return {"error": str(e)}
+            logger.info(f"SMS sent to {to_phone}: SID={message.sid}")
+            return {"sid": message.sid, "status": message.status, "channel": "sms"}
+        except Exception as e:
+            logger.error(f"SMS send error: {e}")
+            return {"error": str(e), "channel": "sms"}
+
+    return {"error": "Nenhum canal de mensagens configurado"}
 
 
 def send_whatsapp_message(to_phone, message_body):
-    """Backward-compatible wrapper - routes to unified send_message"""
-    return send_message(to_phone, message_body)
+    """Sync wrapper for backward compatibility - used by webhook handlers"""
+    import asyncio
+    try:
+        loop = asyncio.get_event_loop()
+        if loop.is_running():
+            # We're inside an async context already, use httpx sync
+            import httpx as httpx_sync
+            if MESSAGING_CHANNEL == "whatsapp":
+                with httpx_sync.Client(timeout=15) as client:
+                    status_resp = client.get(f"{WHATSAPP_SERVICE_URL}/status")
+                    status = status_resp.json()
+                    if status.get("connected"):
+                        clean_phone = to_phone.replace("+", "").replace("-", "").replace(" ", "")
+                        resp = client.post(f"{WHATSAPP_SERVICE_URL}/send", json={
+                            "phone": clean_phone,
+                            "message": message_body
+                        })
+                        result = resp.json()
+                        if result.get("success"):
+                            return {"sid": result.get("messageId"), "status": "sent", "channel": "whatsapp"}
+                        return {"error": result.get("error", "Erro"), "channel": "whatsapp"}
+                    return {"error": "WhatsApp nao conectado", "channel": "whatsapp"}
+            if TWILIO_PHONE_NUMBER and twilio_client:
+                msg = twilio_client.messages.create(from_=TWILIO_PHONE_NUMBER, to=to_phone, body=message_body)
+                return {"sid": msg.sid, "status": msg.status, "channel": "sms"}
+            return {"error": "Nenhum canal configurado"}
+    except Exception as e:
+        logger.error(f"send_whatsapp_message error: {e}")
+        return {"error": str(e)}
 
 
 @app.get("/api/marketing/guests")
@@ -1986,8 +2038,8 @@ async def create_guest(request: Request):
         if not first_message:
             first_message = f"Ola {name}! Aqui e o Agente 17 da RC Agropecuaria. Rodrigo Canabrava gostaria de convida-lo pessoalmente para o 17o Mega Leilao Qualidade Total, dia 20 de junho na Fazenda Villa Canabrava em Bocaiuva-MG. Sera um prazer te-lo conosco! Posso te contar mais sobre o evento?"
 
-        # Send via Twilio
-        send_result = send_whatsapp_message(phone_e164, first_message)
+        # Send via WhatsApp/SMS
+        send_result = await send_message_async(phone_e164, first_message)
 
         # Save the sent message in conversation history
         conv_entry = {
@@ -2093,8 +2145,8 @@ async def send_manual_message(guest_id: str, request: Request):
                 if not message_text:
                     return JSONResponse({"error": "Falha ao gerar mensagem"}, status_code=500)
 
-            # Send via Twilio
-            send_result = send_whatsapp_message(row["phone"], message_text)
+            # Send via WhatsApp/SMS
+            send_result = await send_message_async(row["phone"], message_text)
 
             conv_entry = {
                 "from": "agent",
@@ -2168,8 +2220,8 @@ async def whatsapp_webhook(request: Request):
             reply_text = await generate_whatsapp_reply(guest_name, from_number, conv_hist, dossier)
 
             if reply_text:
-                # Send reply via Twilio
-                send_result = send_whatsapp_message(from_number, reply_text)
+                # Send reply via WhatsApp/SMS
+                send_result = await send_message_async(from_number, reply_text)
 
                 conv_hist.append({
                     "from": "agent",
@@ -2255,7 +2307,7 @@ async def sms_webhook(request: Request):
             reply_text = await generate_whatsapp_reply(guest_name, from_number, conv_hist, dossier)
 
             if reply_text:
-                send_result = send_message(from_number, reply_text)
+                send_result = await send_message_async(from_number, reply_text)
                 conv_hist.append({
                     "from": "agent",
                     "text": reply_text,
@@ -2356,3 +2408,127 @@ async def enrich_guest(guest_id: str):
     except Exception as e:
         logger.error(f"Enrich guest error: {e}")
         return JSONResponse({"error": str(e)}, status_code=500)
+
+
+# ===== WHATSAPP SERVICE PROXY ENDPOINTS =====
+
+@app.get("/api/whatsapp/status")
+async def whatsapp_status():
+    """Get WhatsApp connection status from Baileys service"""
+    try:
+        async with httpx.AsyncClient(timeout=5) as client:
+            resp = await client.get(f"{WHATSAPP_SERVICE_URL}/status")
+            return resp.json()
+    except Exception as e:
+        return {"status": "service_offline", "connected": False, "error": str(e)}
+
+
+@app.get("/api/whatsapp/qr")
+async def whatsapp_qr():
+    """Get QR code for WhatsApp pairing"""
+    try:
+        async with httpx.AsyncClient(timeout=5) as client:
+            resp = await client.get(f"{WHATSAPP_SERVICE_URL}/qr")
+            return resp.json()
+    except Exception as e:
+        return {"status": "service_offline", "qr": None, "error": str(e)}
+
+
+@app.post("/api/whatsapp/reconnect")
+async def whatsapp_reconnect():
+    """Trigger WhatsApp reconnection"""
+    try:
+        async with httpx.AsyncClient(timeout=5) as client:
+            resp = await client.post(f"{WHATSAPP_SERVICE_URL}/reconnect")
+            return resp.json()
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@app.post("/api/webhook/whatsapp-incoming")
+async def whatsapp_incoming(request: Request):
+    """Receive incoming WhatsApp messages from Baileys service"""
+    try:
+        data = await request.json()
+        from_number = data.get("from", "")
+        body = data.get("body", "").strip()
+        push_name = data.get("pushName", "")
+        message_id = data.get("messageId", "")
+
+        logger.info(f"WhatsApp incoming from {from_number} ({push_name}): {body}")
+
+        if not from_number or not body or not db_pool:
+            return {"status": "ignored"}
+
+        # Try exact match first, then with +55 prefix
+        async with db_pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT id, name, phone, conversation_history, dossier_data, status FROM marketing_guests WHERE phone = $1",
+                f"+{from_number}"
+            )
+            if not row:
+                row = await conn.fetchrow(
+                    "SELECT id, name, phone, conversation_history, dossier_data, status FROM marketing_guests WHERE REPLACE(phone, '+', '') = $1",
+                    from_number
+                )
+
+            if not row:
+                logger.warning(f"Unknown WhatsApp sender: {from_number}")
+                return {"status": "unknown_sender"}
+
+            guest_id = str(row["id"])
+            guest_name = row["name"]
+            conv_hist = json.loads(row["conversation_history"]) if row["conversation_history"] else []
+            dossier = json.loads(row["dossier_data"]) if row["dossier_data"] else {}
+
+            conv_hist.append({
+                "from": "guest",
+                "text": body,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "message_id": message_id,
+                "push_name": push_name,
+                "channel": "whatsapp"
+            })
+
+            reply_text = await generate_whatsapp_reply(guest_name, from_number, conv_hist, dossier)
+
+            if reply_text:
+                send_result = await send_message_async(f"+{from_number}", reply_text)
+                conv_hist.append({
+                    "from": "agent",
+                    "text": reply_text,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "message_id": send_result.get("sid") if send_result else None,
+                    "status": send_result.get("status") if send_result else "error",
+                    "channel": "whatsapp"
+                })
+
+            guest_msgs = [m for m in conv_hist if m.get("from") == "guest"]
+            if len(guest_msgs) >= 2 and len(guest_msgs) % 2 == 0:
+                analysis = await analyze_guest_response(guest_name, conv_hist, dossier)
+                if analysis:
+                    for key, value in analysis.items():
+                        if value and value != "null" and value != []:
+                            dossier[key] = value
+                    dossier["last_analysis"] = datetime.now(timezone.utc).isoformat()
+
+            new_status = row["status"]
+            if len(guest_msgs) >= 1:
+                new_status = "em_conversa"
+            if len(guest_msgs) >= 3:
+                new_status = "engajado"
+            if dossier.get("nivel_interesse") == "alto":
+                new_status = "qualificado"
+
+            await conn.execute("""
+                UPDATE marketing_guests
+                SET conversation_history = $1::jsonb, dossier_data = $2::jsonb,
+                    last_interaction = NOW(), whatsapp_status = 'active', status = $3
+                WHERE id = $4::uuid
+            """, json.dumps(conv_hist, ensure_ascii=False),
+                json.dumps(dossier, ensure_ascii=False), new_status, guest_id)
+
+        return {"status": "processed", "guest": guest_name}
+    except Exception as e:
+        logger.error(f"WhatsApp incoming webhook error: {e}")
+        return {"status": "error", "message": str(e)}

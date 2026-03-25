@@ -1,7 +1,7 @@
 import React from 'react';
-import { MessageSquare, Users, Megaphone, RefreshCw, Clock, Trash2, ChevronLeft, ChevronRight, Phone, UserPlus } from 'lucide-react';
+import { MessageSquare, Users, Megaphone, RefreshCw, Clock, Trash2, ChevronLeft, ChevronRight, Phone, UserPlus, Wifi, WifiOff, Settings } from 'lucide-react';
 
-export function Sidebar({ activeTab, setActiveTab, conversations, profiles, guests, onSelectConversation, onDeleteConversation, onNewChat, isOpen, setIsOpen, activeConvId, onSelectBuyer, onSelectGuest, onAddGuest }) {
+export function Sidebar({ activeTab, setActiveTab, conversations, profiles, guests, onSelectConversation, onDeleteConversation, onNewChat, isOpen, setIsOpen, activeConvId, onSelectBuyer, onSelectGuest, onAddGuest, whatsappStatus, onOpenWhatsAppSetup }) {
   const formatDate = (iso) => {
     const d = new Date(iso);
     const now = new Date();
@@ -92,9 +92,16 @@ export function Sidebar({ activeTab, setActiveTab, conversations, profiles, gues
 
         {activeTab === 'marketing' && (
           <div className="sidebar-content">
-            <button className="sidebar-new-btn" onClick={onAddGuest} data-testid="add-guest-btn">
-              <UserPlus size={13} /> Novo Convidado
-            </button>
+            <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+              <button className="sidebar-new-btn" onClick={onAddGuest} data-testid="add-guest-btn" style={{ flex: 1 }}>
+                <UserPlus size={13} /> Novo Convidado
+              </button>
+              <button className="sidebar-new-btn" onClick={onOpenWhatsAppSetup} data-testid="whatsapp-setup-btn"
+                style={{ flex: 'none', padding: '0 10px', background: whatsappStatus?.connected ? 'rgba(76,175,80,0.12)' : 'rgba(244,67,54,0.12)' }}
+                title={whatsappStatus?.connected ? `WhatsApp conectado: +${whatsappStatus.number}` : 'WhatsApp desconectado - clique para configurar'}>
+                {whatsappStatus?.connected ? <Wifi size={14} style={{ color: '#4caf50' }} /> : <WifiOff size={14} style={{ color: '#f44336' }} />}
+              </button>
+            </div>
             <div className="sidebar-summary" data-testid="guests-summary">
               <span>{(guests || []).length} convidados</span>
             </div>

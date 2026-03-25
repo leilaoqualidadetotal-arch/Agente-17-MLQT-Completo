@@ -8,6 +8,7 @@ import { DossierView } from './components/DossierView';
 import { GuestView, AddGuestModal } from './components/GuestView';
 import { Sidebar } from './components/Sidebar';
 import { AuthScreen } from './components/AuthScreen';
+import { WhatsAppSetup } from './components/WhatsAppSetup';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || '';
 
@@ -31,6 +32,8 @@ export default function App() {
   const [activeDossier, setActiveDossier] = useState(null);
   const [activeGuest, setActiveGuest] = useState(null);
   const [showAddGuest, setShowAddGuest] = useState(false);
+  const [showWhatsAppSetup, setShowWhatsAppSetup] = useState(false);
+  const [whatsappStatus, setWhatsappStatus] = useState(null);
   const [user, setUser] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
 
@@ -55,6 +58,21 @@ export default function App() {
   }, []);
 
   useEffect(() => { if (user) { fetchConversations(); fetchProfiles(); fetchGuests(); } }, [user, fetchConversations, fetchProfiles, fetchGuests]);
+
+  // Poll WhatsApp connection status
+  useEffect(() => {
+    if (!user) return;
+    const checkWA = async () => {
+      try {
+        const res = await fetch(`${BACKEND_URL}/api/whatsapp/status`);
+        const data = await res.json();
+        setWhatsappStatus(data);
+      } catch { setWhatsappStatus({ status: 'offline', connected: false }); }
+    };
+    checkWA();
+    const interval = setInterval(checkWA, 10000);
+    return () => clearInterval(interval);
+  }, [user]);
 
   useEffect(() => {
     if (messages.length > 0 && !isStreaming && user) {
@@ -140,6 +158,7 @@ export default function App() {
         onNewChat={handleNewChat} isOpen={sidebarOpen} setIsOpen={setSidebarOpen}
         activeConvId={conversationId} onSelectBuyer={handleSelectBuyer}
         onSelectGuest={handleSelectGuest} onAddGuest={() => setShowAddGuest(true)}
+        whatsappStatus={whatsappStatus} onOpenWhatsAppSetup={() => setShowWhatsAppSetup(true)}
       />
       <main className="main-area" data-testid="main-area">
         <header className="main-header">
@@ -151,6 +170,7 @@ export default function App() {
         </header>
 
         {showAddGuest && <AddGuestModal onSubmit={handleAddGuest} onClose={() => setShowAddGuest(false)} />}
+        {showWhatsAppSetup && <WhatsAppSetup onClose={() => setShowWhatsAppSetup(false)} />}
 
         {activeGuest ? (
           <GuestView guest={activeGuest} onBack={() => setActiveGuest(null)} onRefresh={handleRefreshGuest} />
