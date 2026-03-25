@@ -32,28 +32,29 @@ Transformar o Agente 17 (assistente de chat para o 17o Mega Leilao Qualidade Tot
 - Tavily API integration para pesquisa web
 - Supabase pgvector para memoria semantica
 - Endpoints: /api/health, /api/chat, /api/memories, /api/profiles
-- Auto-setup do banco de dados no startup
+- Conversation CRUD: /api/conversations (GET, POST), /api/conversations/{id} (GET, DELETE)
+- Auto-setup do banco de dados no startup (3 tables: auction_memories, buyer_profiles, conversations)
 
-### Frontend (App.js)
+### Frontend (App.js + index.css)
 - Chat interface premium com tema verde escuro/dourado
 - Custom useStreamChat hook para streaming SSE
 - ReactMarkdown com remark-gfm para tabelas e formatacao rica
-- Indicadores animados de tool execution (searchWeb, getMarketTrends, etc.)
+- Indicadores animados de tool execution
 - Suggestion chips para inicio rapido
-- Botao Nova Conversa
-- Responsivo para mobile
+- **Sidebar com duas abas: Conversas e Compradores**
+- **Historico de conversas persistente (auto-save apos resposta)**
+- **Dashboard de compradores pesquisados com avatares**
+- Botao Nova Conversa no header e sidebar
+- Toggle button para abrir/fechar sidebar
+- Responsivo para mobile e desktop
 
 ### Data Ingestion (seed_memory.py) - DONE Feb 2026
 - 24 memorias do 16o Leilao carregadas no Supabase pgvector
-- Dados incluem: visao geral, condicoes financeiras, analise de mercado, insights geneticos, perfis de compradores (Paulo de Tarso, Dr. Cleci, Ademilson Rabelo, Gabriel Sales, Hugo Andreani, etc.), homenagens, VIPs, resultados detalhados de todos os 60 lotes, dados de fazendas, classificacoes de qualidade, estrategia comercial
 - Similaridade threshold otimizado para 0.15 com limit 10 resultados
-- System prompt melhorado para busca semantica mais eficaz
 
-### Testing - Feb 2026
-- Backend: 100% (11/11 tests passed)
-- Frontend: 100% (all UI components and interactions working)
-- RAG validated: agent correctly answers questions about 16th auction buyers, lots, results
-- All tools verified: searchWeb, getMarketTrends, generateBuyerDossier, saveMemory, recallMemory
+### Testing
+- Iteration 2: Backend 100% (11/11), Frontend 100%
+- Iteration 3: Backend 100% (18/18), Frontend 100% (sidebar, conversations, buyers all passing)
 
 ## Prioritized Backlog
 
@@ -65,9 +66,12 @@ Transformar o Agente 17 (assistente de chat para o 17o Mega Leilao Qualidade Tot
 - [x] Data ingestion do 16o leilao (24 memorias)
 - [x] RAG system functional and tested
 
-### P1 (Important)
-- [ ] Historico de conversas persistente
-- [ ] Dashboard de perfis de compradores salvos
+### P1 (Important) - ALL DONE
+- [x] Historico de conversas persistente (sidebar + Supabase)
+- [x] Dashboard de perfis de compradores salvos (sidebar tab)
+- [x] Melhor exibicao com sidebar UI premium
+
+### P1 (Remaining)
 - [ ] Export de dossies em PDF
 - [ ] Autenticacao de usuarios
 
@@ -78,7 +82,6 @@ Transformar o Agente 17 (assistente de chat para o 17o Mega Leilao Qualidade Tot
 - [ ] Multi-idioma (ES, EN)
 
 ## Next Tasks
-1. Adicionar persistencia de historico de conversas
-2. Dashboard lateral com perfis de compradores salvos
-3. Melhorar formatacao de dossies com cards estilizados
-4. Adicionar graficos de mercado com Recharts
+1. Export de dossies em PDF
+2. Autenticacao de usuarios
+3. Graficos de tendencias de mercado (Recharts)
