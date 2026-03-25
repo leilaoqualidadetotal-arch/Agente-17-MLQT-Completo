@@ -1,7 +1,8 @@
-const { default: makeWASocket, DisconnectReason, useMultiFileAuthState, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys');
+const { default: makeWASocket, DisconnectReason, useMultiFileAuthState, fetchLatestWaWebVersion } = require('@whiskeysockets/baileys');
 const express = require('express');
 const QRCode = require('qrcode');
 const pino = require('pino');
+const fs = require('fs');
 
 const app = express();
 app.use(express.json());
@@ -16,19 +17,35 @@ let sock = null;
 let currentQR = null;
 let connectionStatus = 'disconnected';
 let connectedNumber = null;
-let reconnectAttempts = 0;
-let isConnecting = false;
+let reconnectTimer = null;
+let startLock = false;
 
-async function connectWhatsApp() {
-  if (isConnecting) {
-    console.log('[WA] Ja conectando, ignorando...');
+async function startSock() {
+  // Prevent concurrent starts
+  if (startLock) {
+    console.log('[WA] startSock bloqueado (ja iniciando)');
     return;
   }
-  isConnecting = true;
+  startLock = true;
+
+  // Clear any pending reconnect
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
 
   try {
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-    const { version } = await fetchLatestBaileysVersion();
+
+    let version;
+    try {
+      const result = await fetchLatestWaWebVersion({});
+      version = result.version;
+      console.log(`[WA] WA Web version: ${version}`);
+    } catch (e) {
+      version = [2, 3000, 1015901307];
+      console.log(`[WA] Usando version fallback: ${version}`);
+    }
 
     sock = makeWASocket({
       version,
@@ -36,11 +53,13 @@ async function connectWhatsApp() {
       logger,
       browser: ['Agente17', 'Desktop', '4.0.0'],
       connectTimeoutMs: 60000,
-      defaultQueryTimeoutMs: 30000,
-      retryRequestDelayMs: 2000,
-      keepAliveIntervalMs: 25000,
+      defaultQueryTimeoutMs: 60000,
+      retryRequestDelayMs: 3000,
+      keepAliveIntervalMs: 30000,
       emitOwnEvents: false,
       syncFullHistory: false,
+      markOnlineOnConnect: false,
+      generateHighQualityLinkPreview: false,
     });
 
     sock.ev.on('connection.update', async (update) => {
@@ -49,106 +68,122 @@ async function connectWhatsApp() {
       if (qr) {
         currentQR = await QRCode.toDataURL(qr);
         connectionStatus = 'waiting_qr';
-        reconnectAttempts = 0;
-        console.log('[WA] QR Code pronto para escanear');
+        console.log('[WA] QR Code pronto - escaneie com WhatsApp');
       }
 
       if (connection === 'open') {
         currentQR = null;
         connectionStatus = 'connected';
-        reconnectAttempts = 0;
-        isConnecting = false;
         const me = sock.user;
         connectedNumber = me?.id?.split(':')[0] || me?.id?.split('@')[0] || null;
-        console.log(`[WA] CONECTADO! Numero: ${connectedNumber}`);
+        console.log(`[WA] ✅ CONECTADO! Numero: ${connectedNumber}`);
       }
 
       if (connection === 'close') {
-        isConnecting = false;
         const statusCode = lastDisconnect?.error?.output?.statusCode;
         const isLoggedOut = statusCode === DisconnectReason.loggedOut;
+        console.log(`[WA] ❌ Desconectado. Code: ${statusCode}, LoggedOut: ${isLoggedOut}`);
 
-        console.log(`[WA] Desconectado. Code: ${statusCode}, LoggedOut: ${isLoggedOut}`);
+        // Release socket
+        sock = null;
+        startLock = false;
 
         if (isLoggedOut) {
           connectionStatus = 'logged_out';
           connectedNumber = null;
           currentQR = null;
-          sock = null;
-          console.log('[WA] Deslogado. Limpar auth e reconectar para novo QR.');
-          const fs = require('fs');
           try { fs.rmSync(AUTH_DIR, { recursive: true, force: true }); } catch(e) {}
-          setTimeout(connectWhatsApp, 3000);
+          console.log('[WA] Auth limpo. Reconectando em 5s para novo QR...');
+          reconnectTimer = setTimeout(startSock, 5000);
+        } else if (statusCode === 440 || statusCode === 515) {
+          // CRITICAL: Error 440 = conflict/replaced, 515 = stream error
+          // Must wait a LONG time before retrying to avoid loop
+          connectionStatus = 'reconnecting';
+          connectedNumber = null;
+          console.log('[WA] Erro 440/515 - aguardando 30s antes de reconectar...');
+          reconnectTimer = setTimeout(startSock, 30000);
         } else {
           connectionStatus = 'reconnecting';
           connectedNumber = null;
-          reconnectAttempts++;
-          const delay = Math.min(reconnectAttempts * 3000, 30000);
-          console.log(`[WA] Reconectando em ${delay/1000}s (tentativa ${reconnectAttempts})`);
-          sock = null;
-          setTimeout(connectWhatsApp, delay);
+          console.log('[WA] Reconectando em 10s...');
+          reconnectTimer = setTimeout(startSock, 10000);
         }
       }
     });
 
     sock.ev.on('creds.update', saveCreds);
 
+    // MESSAGE HANDLER - This is the critical part for receiving replies
     sock.ev.on('messages.upsert', async (event) => {
       if (event.type !== 'notify') return;
 
       for (const msg of event.messages) {
+        // Skip own messages
         if (msg.key.fromMe) continue;
+        // Skip if no message content
         if (!msg.message) continue;
 
         const from = msg.key.remoteJid;
+        // Skip groups and status broadcasts
         if (!from || from.endsWith('@g.us') || from === 'status@broadcast') continue;
 
         const phone = from.split('@')[0];
+
+        // Extract text from any message type
         const text = msg.message?.conversation
           || msg.message?.extendedTextMessage?.text
           || msg.message?.imageMessage?.caption
           || msg.message?.videoMessage?.caption
           || msg.message?.buttonsResponseMessage?.selectedDisplayText
           || msg.message?.listResponseMessage?.singleSelectReply?.selectedRowId
+          || msg.message?.templateButtonReplyMessage?.selectedDisplayText
           || '';
 
-        if (!text) continue;
+        if (!text.trim()) continue;
 
         const pushName = msg.pushName || '';
-        console.log(`[WA] MSG RECEBIDA de ${phone} (${pushName}): ${text.substring(0, 100)}`);
+        console.log(`[WA] 📩 RECEBIDA de +${phone} (${pushName}): "${text}"`);
 
         // Mark as read
         try {
           await sock.readMessages([msg.key]);
-        } catch(e) {}
+        } catch(e) {
+          console.log('[WA] Erro ao marcar como lida (nao critico)');
+        }
 
         // Forward to backend webhook
         try {
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 30000);
+
           const resp = await fetch(BACKEND_WEBHOOK, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               from: phone,
-              body: text,
+              body: text.trim(),
               pushName,
               messageId: msg.key.id,
               timestamp: msg.messageTimestamp
-            })
+            }),
+            signal: controller.signal
           });
+
+          clearTimeout(timeout);
           const result = await resp.json();
-          console.log(`[WA] Webhook -> ${resp.status}: ${JSON.stringify(result)}`);
+          console.log(`[WA] 📤 Webhook resposta: ${resp.status} -> ${JSON.stringify(result)}`);
         } catch (err) {
-          console.error(`[WA] Webhook ERRO: ${err.message}`);
+          console.error(`[WA] ⚠️ Webhook ERRO: ${err.message}`);
         }
       }
     });
 
   } catch (err) {
-    console.error(`[WA] Erro ao conectar: ${err.message}`);
-    isConnecting = false;
-    reconnectAttempts++;
-    const delay = Math.min(reconnectAttempts * 5000, 30000);
-    setTimeout(connectWhatsApp, delay);
+    console.error(`[WA] Erro fatal ao iniciar: ${err.message}`);
+    sock = null;
+    reconnectTimer = setTimeout(startSock, 15000);
+  } finally {
+    startLock = false;
   }
 }
 
@@ -160,7 +195,6 @@ app.get('/status', (req, res) => {
     connected: connectionStatus === 'connected',
     number: connectedNumber,
     hasQR: !!currentQR,
-    reconnectAttempts
   });
 });
 
@@ -169,7 +203,7 @@ app.get('/qr', (req, res) => {
     return res.json({ status: 'connected', number: connectedNumber, qr: null });
   }
   if (!currentQR) {
-    return res.json({ status: connectionStatus, qr: null, message: 'QR nao disponivel. Clique em Reconectar.' });
+    return res.json({ status: connectionStatus, qr: null, message: 'Aguardando QR...' });
   }
   res.json({ status: 'waiting_qr', qr: currentQR });
 });
@@ -187,25 +221,16 @@ app.post('/send', async (req, res) => {
     const cleanPhone = phone.replace(/\D/g, '');
     const jid = cleanPhone + '@s.whatsapp.net';
     const result = await sock.sendMessage(jid, { text: message });
-    console.log(`[WA] ENVIADO para ${cleanPhone}: ${message.substring(0, 80)}...`);
-    res.json({
-      success: true,
-      messageId: result.key.id,
-      status: 'sent',
-      to: cleanPhone
-    });
+    console.log(`[WA] ✉️ ENVIADO para +${cleanPhone}: "${message.substring(0, 80)}..."`);
+    res.json({ success: true, messageId: result.key.id, status: 'sent', to: cleanPhone });
   } catch (err) {
-    console.error(`[WA] ERRO envio para ${phone}: ${err.message}`);
+    console.error(`[WA] ⚠️ Erro envio para ${phone}: ${err.message}`);
     res.status(500).json({ error: err.message });
   }
 });
 
 app.post('/disconnect', async (req, res) => {
-  try {
-    if (sock) {
-      await sock.logout();
-    }
-  } catch(e) {}
+  try { if (sock) await sock.logout(); } catch(e) {}
   connectionStatus = 'disconnected';
   connectedNumber = null;
   currentQR = null;
@@ -218,18 +243,18 @@ app.post('/reconnect', async (req, res) => {
     return res.json({ status: 'already_connected', number: connectedNumber });
   }
   // Clean auth for fresh QR
-  const fs = require('fs');
   try { fs.rmSync(AUTH_DIR, { recursive: true, force: true }); } catch(e) {}
-  reconnectAttempts = 0;
-  isConnecting = false;
+  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+  startLock = false;
   sock = null;
   connectionStatus = 'disconnected';
   currentQR = null;
-  setTimeout(connectWhatsApp, 1000);
+  connectedNumber = null;
+  setTimeout(startSock, 1000);
   res.json({ status: 'reconnecting' });
 });
 
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`[WA Service] Porta ${PORT} - Iniciando conexao...`);
-  connectWhatsApp();
+  console.log(`[WA Service] Porta ${PORT}`);
+  startSock();
 });

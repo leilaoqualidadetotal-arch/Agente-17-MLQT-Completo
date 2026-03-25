@@ -1868,7 +1868,7 @@ async def send_message_async(to_phone, message_body):
     # Try WhatsApp service first (Baileys)
     if MESSAGING_CHANNEL == "whatsapp":
         try:
-            async with httpx.AsyncClient(timeout=15) as client:
+            async with httpx.AsyncClient(timeout=30) as client:
                 # Check connection
                 status_resp = await client.get(f"{WHATSAPP_SERVICE_URL}/status")
                 status = status_resp.json()

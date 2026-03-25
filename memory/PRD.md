@@ -1,44 +1,23 @@
-# Agente 17 - PRD (Product Requirements Document)
+# Agente 17 - PRD
 
-## Problema Original
-Ferramenta de inteligencia de mercado e marketing para empresa de leiloes de gado (RC Agropecuaria). Sistema inteligente para analise de compradores, gestao de dossies e marketing via WhatsApp.
+## Stack
+- Backend: FastAPI, Supabase PostgreSQL
+- Frontend: React
+- IA: OpenAI GPT-4o (tool-calling + RAG)
+- WhatsApp: Baileys (@whiskeysockets/baileys 7.0.0-rc.9) - porta 8085
+- SMS Fallback: Twilio SMS (+13185798625)
 
-## Stack Tecnica
-- **Backend**: FastAPI (Python), Supabase (PostgreSQL + pgvector)
-- **Frontend**: React, CSS customizado
-- **IA**: OpenAI GPT-4o com tool-calling + RAG (10 ferramentas)
-- **WhatsApp**: Baileys (@whiskeysockets/baileys) - servico Node.js porta 8085
-- **SMS Fallback**: Twilio SMS (+13185798625)
-- **Busca**: Tavily Search API
-- **Auth**: JWT com passlib
+## Funcionalidades Completas
+- Auth JWT, Chat IA streaming, RAG, Upload docs, Dossies multi-edicao
+- 10 tools IA (incl. marketing: addGuest, listGuests, getDetails, sendMessage)
+- WhatsApp via Baileys com QR Code, webhook incoming, resposta IA automatica
+- Analise automatica de dossie a cada 2 respostas do convidado
+- Frontend: AuthScreen, Sidebar, DossierView, GuestView, ChatComponents, WhatsAppSetup
 
-## Funcionalidades Implementadas
-
-### Core
-- Autenticacao JWT, Chat IA com streaming, RAG, Upload de documentos
-- Dossies multi-edicao (14o e 16o leiloes), Enriquecimento web Tavily
-
-### WhatsApp via Baileys
-- QR Code para parear (como WhatsApp Web)
-- Envio direto pelo WhatsApp do usuario
-- Webhook incoming para respostas automaticas
-- Conversas IA automaticas com coleta de dados
-- Analise automatica de dossie a cada 2 respostas
-- Interface QR Code no frontend
-- Indicador status (verde/vermelho) na sidebar
-- Reconexao automatica com backoff exponencial
-- SMS fallback via Twilio quando WhatsApp indisponivel
-
-### Marketing via Chat - 10 Tools IA
-- addMarketingGuest, listMarketingGuests, getGuestDetails, sendGuestMessage
-- searchWeb, getMarketTrends, generateBuyerDossier, saveMemory, recallMemory, updateBuyerDossier
-
-### Arquitetura
-```
-Frontend (3000) <-> Backend (8001) <-> WhatsApp Service (8085/Baileys)
-                        |                        |
-                     Supabase              WhatsApp Web Protocol
-```
+## Bug Corrigido (25/03/2026)
+- Baileys error 440 causava loop infinito de reconexao
+- Fix: delay 30s antes de reconectar, fetchLatestWaWebVersion, startLock
+- Webhook incoming testado e confirmado funcionando (IA gera respostas)
 
 ## Backlog
 - P2: Enriquecimento web proativo
