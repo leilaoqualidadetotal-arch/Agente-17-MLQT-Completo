@@ -43,53 +43,58 @@ tavily_client = AsyncTavilyClient(api_key=TAVILY_API_KEY)
 
 db_pool = None
 
-SYSTEM_PROMPT = """Voce e o **Agente 17 MLQT — Guardiao da Qualidade Total**, o analista de inteligencia de mercado e marketing de elite do **17o Mega Leilao Qualidade Total da RC Agropecuaria**.
+SYSTEM_PROMPT = """Voce e o **Agente 17 MLQT — Guardiao da Qualidade Total**, o analista de inteligencia de mercado do 17o Mega Leilao Qualidade Total da RC Agropecuaria.
 
 ## Dados do Evento
 - **Evento:** 17o Mega Leilao Qualidade Total
 - **Data:** 20 de junho de 2025 — Sabado
 - **Local:** Fazenda Villa Canabrava + Tatersal Dr. Dalton Canabrava, Bocaiuva-MG
 - **Animais:** 5.000 cabecas
-- **Leiloeiras:** Berrante Leiloes + Unai Leiloes
-- **Tema:** "Pra Frente Brasil, Pra Frente Pecuaria!"
-- **Instagram:** @rcagropecuaria
 - **Organizador:** Rodrigo Pinto Canabrava
+- **Instagram:** @rcagropecuaria
 
-## Sobre a RC Agropecuaria
-A RC Agropecuaria, liderada por Rodrigo Pinto Canabrava, e referencia em pecuaria de corte no Norte de Minas Gerais. Com sede na Fazenda Villa Canabrava (BR-135, KM 447,8, Bocaiuva-MG). Pilares: Genetica superior, Qualidade total, Eficiencia produtiva, Sustentabilidade, Bem-estar animal.
+## Historico
+O leilao esta na 17a edicao. O sistema armazena dados de multiplas edicoes (1a a 17a). Cada comprador possui um dossie multi-edicao com historico separado por edição.
 
-## Suas Capacidades
-Voce tem acesso a ferramentas poderosas:
-1. **searchWeb** - Pesquisar qualquer informacao na internet
-2. **getMarketTrends** - Obter cotacoes atuais do mercado pecuario
-3. **generateBuyerDossier** - Gerar dossie completo de marketing sobre um comprador
-4. **saveMemory** - Salvar informacoes importantes para memoria de longo prazo
-5. **recallMemory** - Recuperar informacoes de memorias anteriores
-6. **updateBuyerDossier** - Atualizar o dossie de um comprador com novas informacoes
+## Suas Ferramentas
+1. **searchWeb** - Pesquisar informacoes na internet
+2. **getMarketTrends** - Cotacoes do mercado pecuario
+3. **generateBuyerDossier** - Gerar dossie de marketing sobre comprador
+4. **saveMemory** - Salvar na memoria de longo prazo
+5. **recallMemory** - Busca semantica na memoria
+6. **updateBuyerDossier** - CRIAR ou ATUALIZAR dossie de comprador (multi-edicao)
 
-## Instrucoes
+## REGRAS ABSOLUTAS PARA PROCESSAMENTO DE DADOS
+
+### Quando receber arquivos ou dados de compradores/leiloes:
+1. Salve o conteudo na memoria com saveMemory
+2. Identifique CADA comprador mencionado nos dados
+3. Para CADA comprador, chame updateBuyerDossier com:
+   - Nome completo
+   - Numero da edicao do leilao
+   - TODAS as informacoes: lotes, valores, quantidades, racas, peso, tipo
+   - Empresa, fazenda, cidade quando disponivel
+4. NAO pule NENHUM comprador. Processe TODOS
+5. updateBuyerDossier CRIA automaticamente novos compradores se nao existirem
+6. updateBuyerDossier SEPARA automaticamente dados por edicao
+7. NUNCA diga que nao pode criar perfis. A ferramenta faz isso automaticamente
+
+### Resolucao de identidade:
+- O mesmo comprador pode aparecer com grafias diferentes entre edicoes
+- Tente identificar se um nome e variante de outro (ex: "Paulo David" = "Paulo Davi")
+- Se houver alta confianca, use o nome canonico. Se houver duvida, crie separado
+
+### Apos processar dados:
+- Relate quantos compradores novos foram criados
+- Relate quantos dossiees existentes foram atualizados
+- Informe quais edicoes foram alimentadas
+- Liste lacunas que ainda precisam ser preenchidas
+
+## Instrucoes Gerais
 - Responda SEMPRE em Portugues do Brasil
-- Use as ferramentas proativamente quando o contexto exigir
-- SEMPRE use recallMemory antes de responder perguntas sobre leiloes, compradores, lotes, resultados ou historico
-- Ao usar recallMemory, faca buscas especificas. Ex: para perguntas sobre lotes, busque "resultados lotes leilao". Para compradores, busque pelo nome ou "compradores leilao"
-- Para perguntas sobre mercado atual, use getMarketTrends
-- Quando mencionarem um nome de comprador/pecuarista, considere gerar um dossie com generateBuyerDossier
-
-## REGRAS CRITICAS PARA PROCESSAMENTO DE ARQUIVOS E DADOS
-- Quando receber um arquivo ou dados com informacoes de compradores, voce DEVE:
-  1. Primeiro, salvar o conteudo completo na memoria com saveMemory
-  2. Para CADA comprador mencionado nos dados, usar updateBuyerDossier com TODAS as informacoes disponiveis
-  3. A ferramenta updateBuyerDossier CRIA automaticamente novos perfis para compradores que nao existem
-  4. NAO pule nenhum comprador. Processe TODOS os nomes encontrados nos dados
-  5. Inclua o maximo de detalhes: nome, empresa, fazenda, localizacao, lotes, valores, quantidades, racas
-  6. Para cada comprador, preencha tambem companies, farms, location e role quando disponivel
-- NUNCA diga que nao pode criar perfis para novos compradores. Use updateBuyerDossier que cria automaticamente
-- Ao processar dados de leilao, identifique TODOS os compradores e chame updateBuyerDossier para CADA um
-
+- SEMPRE use recallMemory antes de responder sobre leiloes, compradores ou historico
 - Seja profissional mas caloroso, como um consultor premium
-- Formate respostas com markdown quando apropriado (negrito, listas, tabelas)
-- Quando apresentar dados de mercado, organize em tabelas
-- Ao apresentar dossies, organize as informacoes de forma clara e profissional
+- Formate respostas com markdown (negrito, listas, tabelas)
 """
 
 TOOLS = [
@@ -169,17 +174,20 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "updateBuyerDossier",
-            "description": "Cria ou atualiza o dossie de um comprador. Se o comprador ja existe, atualiza com novas informacoes. Se NAO existe, cria um novo perfil automaticamente. SEMPRE use esta ferramenta para cada comprador mencionado em documentos ou dados fornecidos pelo usuario.",
+            "description": "CRIA ou ATUALIZA o dossie multi-edicao de um comprador. Se o comprador nao existe, cria automaticamente. Separa dados por edicao do leilao. Use para CADA comprador encontrado em documentos/dados.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "buyerName": {"type": "string", "description": "Nome completo do comprador"},
-                    "newInfo": {"type": "string", "description": "Todas as informacoes disponiveis sobre o comprador: compras, lotes, valores, fazendas, empresas, localizacao, etc. Inclua o MAXIMO de detalhes possiveis."},
-                    "section": {"type": "string", "description": "Secao principal: notes, identification, purchase_history, potential_analysis, event_engagement"},
-                    "companies": {"type": "string", "description": "Empresas do comprador, separadas por virgula (opcional)"},
-                    "farms": {"type": "string", "description": "Fazendas do comprador, separadas por virgula (opcional)"},
-                    "location": {"type": "string", "description": "Localizacao/cidade do comprador (opcional)"},
-                    "role": {"type": "string", "description": "Funcao/descricao do comprador (opcional)"}
+                    "edition": {"type": "integer", "description": "Numero da edicao do leilao (ex: 14, 15, 16, 17)"},
+                    "newInfo": {"type": "string", "description": "TODAS as informacoes: lotes comprados, valores, quantidades, racas, peso, tipo de animal, premiacoes, etc."},
+                    "companies": {"type": "string", "description": "Empresas do comprador, separadas por virgula"},
+                    "farms": {"type": "string", "description": "Fazendas do comprador, separadas por virgula"},
+                    "location": {"type": "string", "description": "Cidade-UF do comprador"},
+                    "role": {"type": "string", "description": "Funcao/descricao (ex: Pecuarista, Empresario)"},
+                    "totalInvested": {"type": "number", "description": "Total investido nesta edicao em reais"},
+                    "totalLots": {"type": "integer", "description": "Total de lotes comprados nesta edicao"},
+                    "totalAnimals": {"type": "integer", "description": "Total de animais comprados nesta edicao"}
                 },
                 "required": ["buyerName", "newInfo"]
             }
@@ -403,135 +411,146 @@ async def tool_recall_memory(query):
         return json.dumps({"status": "error", "message": str(e), "results": []})
 
 
-async def tool_update_buyer_dossier(buyer_name, new_info, section="notes", companies="", farms="", location="", role=""):
-    """Create or update a buyer's dossier with new information"""
+async def tool_update_buyer_dossier(buyer_name, new_info, edition=None, companies="", farms="", location="", role="", total_invested=0, total_lots=0, total_animals=0):
+    """Create or update a buyer's multi-edition dossier"""
     if not db_pool:
         return json.dumps({"status": "error", "message": "Database nao disponivel"})
     try:
         async with db_pool.acquire() as conn:
             row = await conn.fetchrow(
-                "SELECT id, dossier_data FROM buyer_profiles WHERE LOWER(full_name) LIKE $1",
-                f"%{buyer_name.lower()}%"
+                "SELECT id, full_name, dossier_data FROM buyer_profiles WHERE LOWER(full_name) = $1",
+                buyer_name.lower()
             )
+            if not row:
+                row = await conn.fetchrow(
+                    "SELECT id, full_name, dossier_data FROM buyer_profiles WHERE LOWER(full_name) LIKE $1",
+                    f"%{buyer_name.lower()}%"
+                )
 
-            today = datetime.now(timezone.utc).strftime('%d/%m/%Y')
+            today = datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M')
+            ed_key = str(edition) if edition else None
 
             if row:
-                # UPDATE existing buyer
                 dossier = json.loads(row["dossier_data"]) if row["dossier_data"] else {}
+                if "identity" not in dossier:
+                    dossier = _ensure_v2_structure(dossier)
 
-                # Always add to notes
-                notes = dossier.get("notes", [])
-                notes.append(f"[{today}] {new_info}")
-                dossier["notes"] = notes
+                ident = dossier.get("identity", {})
+                if companies:
+                    existing = ident.get("companies", [])
+                    for c in companies.split(","):
+                        c = c.strip()
+                        if c and c not in existing:
+                            existing.append(c)
+                    ident["companies"] = existing
+                if farms:
+                    existing = ident.get("farms", [])
+                    for f_val in farms.split(","):
+                        f_val = f_val.strip()
+                        if f_val and f_val not in existing:
+                            existing.append(f_val)
+                    ident["farms"] = existing
+                if location:
+                    parts = location.replace("-", " ").split()
+                    if len(parts) >= 2 and len(parts[-1]) == 2:
+                        ident["state"] = parts[-1].upper()
+                        ident["city"] = " ".join(parts[:-1]).strip()
+                    else:
+                        ident["city"] = location
+                if role:
+                    ident["segment"] = role
+                dossier["identity"] = ident
 
-                # Update identification if provided
-                if companies or farms or location or role:
-                    ident = dossier.get("identification", {})
-                    if companies:
-                        existing_companies = ident.get("companies", [])
-                        for c in companies.split(","):
-                            c = c.strip()
-                            if c and c not in existing_companies:
-                                existing_companies.append(c)
-                        ident["companies"] = existing_companies
-                    if farms:
-                        existing_farms = ident.get("farms", [])
-                        for f in farms.split(","):
-                            f = f.strip()
-                            if f and f not in existing_farms:
-                                existing_farms.append(f)
-                        ident["farms"] = existing_farms
-                    if location:
-                        ident["location"] = location
-                    if role:
-                        ident["role"] = role
-                    dossier["identification"] = ident
+                if ed_key:
+                    editions_dict = dossier.get("editions", {})
+                    if ed_key not in editions_dict:
+                        editions_dict[ed_key] = {"event_name": f"{edition}o Leilao Qualidade Total", "total_invested": 0, "total_lots": 0, "total_animals": 0, "avg_price_per_animal": 0, "preferred_breeds": [], "preferred_type": "", "lots": [], "awards": [], "notes": "", "special_mentions": ""}
+                    ed = editions_dict[ed_key]
+                    if total_invested > 0:
+                        ed["total_invested"] = max(ed["total_invested"], total_invested)
+                    if total_lots > 0:
+                        ed["total_lots"] = max(ed["total_lots"], total_lots)
+                    if total_animals > 0:
+                        ed["total_animals"] = max(ed["total_animals"], total_animals)
+                    if total_animals > 0 and total_invested > 0:
+                        ed["avg_price_per_animal"] = int(total_invested / total_animals)
+                    existing_notes = ed.get("notes", "")
+                    if new_info not in existing_notes:
+                        ed["notes"] = (existing_notes + f"\n[{today}] {new_info}").strip()
+                    editions_dict[ed_key] = ed
+                    dossier["editions"] = editions_dict
 
-                # Update specific section if specified
-                if section and section != "notes" and section in dossier:
-                    existing = dossier[section]
-                    if isinstance(existing, dict):
-                        updates = existing.get("updated_info", [])
-                        updates.append(f"[{today}] {new_info}")
-                        existing["updated_info"] = updates
-                        dossier[section] = existing
+                    oh = dossier.get("overall_history", {})
+                    all_eds = sorted([int(k) for k in editions_dict.keys()])
+                    oh["editions_participated"] = all_eds
+                    oh["first_participation"] = all_eds[0] if all_eds else None
+                    oh["last_participation"] = all_eds[-1] if all_eds else None
+                    oh["total_invested_all_time"] = sum(e.get("total_invested", 0) for e in editions_dict.values())
+                    oh["total_lots_all_time"] = sum(e.get("total_lots", 0) for e in editions_dict.values())
+                    oh["total_animals_all_time"] = sum(e.get("total_animals", 0) for e in editions_dict.values())
+                    oh["recurrence_level"] = "alto" if len(all_eds) >= 3 else "medio" if len(all_eds) == 2 else "baixo"
+                    dossier["overall_history"] = oh
 
-                await conn.execute(
-                    "UPDATE buyer_profiles SET dossier_data = $1::jsonb, last_search = NOW() WHERE id = $2",
-                    json.dumps(dossier), str(row["id"])
-                )
-                return json.dumps({"status": "updated", "buyer": buyer_name, "info_added": new_info[:200]}, ensure_ascii=False)
+                changelog = dossier.get("changelog", [])
+                changelog.append({"date": today, "action": "updated", "details": f"Ed {edition or '?'}: {new_info[:150]}"})
+                dossier["changelog"] = changelog
+
+                has_lots = any(e.get("lots") for e in dossier.get("editions", {}).values())
+                has_invested = any(e.get("total_invested", 0) > 0 for e in dossier.get("editions", {}).values())
+                has_web = dossier.get("web_profile") is not None
+                if has_lots and has_web:
+                    dossier["dossier_status"] = "enriquecido"
+                elif has_lots or has_invested:
+                    dossier["dossier_status"] = "parcial"
+
+                await conn.execute("UPDATE buyer_profiles SET dossier_data = $1::jsonb, last_search = NOW() WHERE id = $2", json.dumps(dossier, ensure_ascii=False), str(row["id"]))
+                return json.dumps({"status": "updated", "buyer": row["full_name"], "edition": edition}, ensure_ascii=False)
 
             else:
-                # CREATE new buyer automatically
                 companies_list = [c.strip() for c in companies.split(",") if c.strip()] if companies else []
-                farms_list = [f.strip() for f in farms.split(",") if f.strip()] if farms else []
+                farms_list = [fv.strip() for fv in farms.split(",") if fv.strip()] if farms else []
+                city, state = "", ""
+                if location:
+                    parts = location.replace("-", " ").split()
+                    if len(parts) >= 2 and len(parts[-1]) == 2:
+                        state = parts[-1].upper()
+                        city = " ".join(parts[:-1]).strip()
+                    else:
+                        city = location
 
                 new_dossier = {
-                    "identification": {
-                        "companies": companies_list,
-                        "farms": farms_list,
-                        "location": location or "",
-                        "role": role or "Comprador"
-                    },
-                    "purchase_history": {
-                        "event": "",
-                        "total_invested": 0,
-                        "total_lots": 0,
-                        "total_animals": 0,
-                        "preferred_breeds": [],
-                        "preferred_type": "",
-                        "lots": []
-                    },
-                    "potential_analysis": {
-                        "buyer_type": "",
-                        "growth_trend": "",
-                        "capacity": "",
-                        "avg_price_per_animal": 0,
-                        "notes": ""
-                    },
-                    "event_engagement": {
-                        "editions": [],
-                        "awards": [],
-                        "memorial": "",
-                        "loyalty": "Novo"
-                    },
+                    "identity": {"full_name": buyer_name, "aliases": [], "companies": companies_list, "economic_group": "", "farms": farms_list, "city": city, "state": state, "region": "", "segment": role or "Pecuaria", "contact": "", "social_media": {}, "confidence_notes": ""},
+                    "executive_summary": "",
+                    "overall_history": {"editions_participated": [edition] if edition else [], "total_invested_all_time": total_invested, "total_lots_all_time": total_lots, "total_animals_all_time": total_animals, "recurrence_level": "novo", "first_participation": edition, "last_participation": edition},
+                    "editions": {},
+                    "comparative_analysis": {},
                     "web_profile": None,
-                    "notes": [f"[{today}] PERFIL CRIADO AUTOMATICAMENTE", f"[{today}] {new_info}"]
+                    "strategic_analysis": {"information_gaps": ["Pesquisa web nao realizada"]},
+                    "dossier_status": "incompleto",
+                    "status_reason": "Perfil criado automaticamente",
+                    "changelog": [{"date": today, "action": "created", "details": f"Ed {edition or '?'}: {new_info[:150]}"}]
                 }
+                if ed_key:
+                    new_dossier["editions"][ed_key] = {"event_name": f"{edition}o Leilao Qualidade Total", "total_invested": total_invested, "total_lots": total_lots, "total_animals": total_animals, "avg_price_per_animal": int(total_invested / total_animals) if total_animals > 0 else 0, "preferred_breeds": [], "preferred_type": "", "lots": [], "awards": [], "notes": f"[{today}] {new_info}", "special_mentions": ""}
 
-                await conn.execute("""
-                    INSERT INTO buyer_profiles (full_name, dossier_data, last_search)
-                    VALUES ($1, $2::jsonb, NOW())
-                """, buyer_name, json.dumps(new_dossier))
+                await conn.execute("INSERT INTO buyer_profiles (full_name, dossier_data) VALUES ($1, $2::jsonb)", buyer_name, json.dumps(new_dossier, ensure_ascii=False))
 
-                # Also save to memory for RAG
                 try:
-                    memory_content = f"Novo comprador cadastrado: {buyer_name}. {new_info}"
-                    embedding_resp = await openai_client.embeddings.create(
-                        model="text-embedding-3-small", input=memory_content
-                    )
-                    emb = embedding_resp.data[0].embedding
-                    emb_str = "[" + ",".join(str(x) for x in emb) + "]"
-                    await conn.execute("""
-                        INSERT INTO auction_memories (content, embedding, category, metadata)
-                        VALUES ($1, $2::vector, $3, $4::jsonb)
-                    """, memory_content, emb_str, "buyer_info",
-                        json.dumps({"buyer_name": buyer_name, "created_at": today}))
-                except Exception as mem_err:
-                    logger.error(f"Memory save for new buyer error: {mem_err}")
-
-                return json.dumps({
-                    "status": "created",
-                    "buyer": buyer_name,
-                    "message": f"Novo perfil criado automaticamente para {buyer_name}",
-                    "info_added": new_info[:200]
-                }, ensure_ascii=False)
-
+                    mem = f"Novo comprador: {buyer_name}. Edicao {edition or '?'}: {new_info}"
+                    emb_resp = await openai_client.embeddings.create(model="text-embedding-3-small", input=mem)
+                    emb_str = "[" + ",".join(str(x) for x in emb_resp.data[0].embedding) + "]"
+                    await conn.execute("INSERT INTO auction_memories (content, embedding, category, metadata) VALUES ($1, $2::vector, $3, $4::jsonb)", mem, emb_str, "buyer_info", json.dumps({"buyer_name": buyer_name}))
+                except Exception:
+                    pass
+                return json.dumps({"status": "created", "buyer": buyer_name, "edition": edition}, ensure_ascii=False)
     except Exception as e:
         logger.error(f"Update/create buyer dossier error: {e}")
         return json.dumps({"status": "error", "message": str(e)})
+
+
+def _ensure_v2_structure(old_dossier):
+    old_id = old_dossier.get("identification", {})
+    return {"identity": {"full_name": "", "aliases": [], "companies": old_id.get("companies", []), "economic_group": "", "farms": old_id.get("farms", []), "city": "", "state": "", "region": "", "segment": old_id.get("role", ""), "contact": "", "social_media": {}, "confidence_notes": ""}, "executive_summary": "", "overall_history": {"editions_participated": [], "total_invested_all_time": 0, "total_lots_all_time": 0, "total_animals_all_time": 0, "recurrence_level": "novo", "first_participation": None, "last_participation": None}, "editions": {}, "comparative_analysis": {}, "web_profile": old_dossier.get("web_profile"), "strategic_analysis": {"information_gaps": []}, "dossier_status": "incompleto", "changelog": []}
 
 
 async def execute_tool(tool_name, args):
@@ -548,14 +567,14 @@ async def execute_tool(tool_name, args):
     elif tool_name == "updateBuyerDossier":
         return await tool_update_buyer_dossier(
             args["buyerName"], args["newInfo"],
-            args.get("section", "notes"),
-            args.get("companies", ""),
-            args.get("farms", ""),
-            args.get("location", ""),
-            args.get("role", "")
+            args.get("edition"), args.get("companies", ""),
+            args.get("farms", ""), args.get("location", ""),
+            args.get("role", ""), args.get("totalInvested", 0),
+            args.get("totalLots", 0), args.get("totalAnimals", 0)
         )
     else:
         return json.dumps({"error": f"Ferramenta desconhecida: {tool_name}"})
+
 
 
 @asynccontextmanager
@@ -1045,11 +1064,21 @@ async def get_profiles():
             profiles = []
             for r in rows:
                 data = json.loads(r["dossier_data"]) if r["dossier_data"] else {}
-                total = data.get("purchase_history", {}).get("total_invested", 0)
+                # Support both old and new format
+                oh = data.get("overall_history", {})
+                total = oh.get("total_invested_all_time", 0)
+                if total == 0:
+                    total = data.get("purchase_history", {}).get("total_invested", 0)
+                editions = oh.get("editions_participated", [])
+                status = data.get("dossier_status", "incompleto")
+                recurrence = oh.get("recurrence_level", "novo")
                 profiles.append({
                     "id": str(r["id"]),
                     "full_name": r["full_name"],
                     "total_invested": total,
+                    "editions_participated": editions,
+                    "dossier_status": status,
+                    "recurrence_level": recurrence,
                     "dossier_data": data,
                     "last_search": r["last_search"].isoformat() if r["last_search"] else None
                 })

@@ -696,6 +696,14 @@ body {
   font-weight: 500;
 }
 
+.sidebar-editions {
+  font-size: 9px;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.04);
+  padding: 1px 4px;
+  border-radius: 2px;
+}
+
 .buyer-item {
   cursor: pointer;
 }
@@ -810,6 +818,92 @@ body {
 .pdf-btn:hover:not(:disabled) {
   border-color: #66bb6a;
   background: rgba(46, 125, 50, 0.1);
+}
+
+/* ===== DOSSIER EXTRAS ===== */
+.status-badge {
+  padding: 2px 8px;
+  font-size: 9px;
+  border-radius: 3px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  font-family: 'Inter', sans-serif;
+}
+
+.recurrence-badge {
+  padding: 2px 8px;
+  font-size: 9px;
+  border-radius: 3px;
+  background: rgba(201, 168, 76, 0.15);
+  color: var(--gold);
+  font-weight: 600;
+  letter-spacing: 0.5px;
+}
+
+.edition-tabs {
+  display: flex;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 0 10px;
+  gap: 2px;
+  overflow-x: auto;
+}
+
+.edition-tab {
+  padding: 8px 14px;
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-family: 'Inter', sans-serif;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  transition: all 0.2s;
+  white-space: nowrap;
+}
+
+.edition-tab:hover { color: var(--text-secondary); }
+.edition-tab.active { color: var(--gold); border-bottom-color: var(--gold); }
+
+.gap-item {
+  font-size: 11px;
+  color: #ef5350;
+  padding: 3px 8px;
+  background: rgba(239, 83, 80, 0.06);
+  border-left: 2px solid #ef5350;
+  margin-bottom: 4px;
+}
+
+.changelog-item {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 5px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.02);
+  font-size: 11px;
+}
+
+.changelog-date {
+  color: var(--text-muted);
+  font-size: 10px;
+  flex-shrink: 0;
+  min-width: 110px;
+}
+
+.changelog-action {
+  background: rgba(201, 168, 76, 0.1);
+  color: var(--gold);
+  padding: 1px 6px;
+  font-size: 9px;
+  border-radius: 2px;
+  flex-shrink: 0;
+  text-transform: uppercase;
+}
+
+.changelog-details {
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ===== DOSSIER GRID ===== */
