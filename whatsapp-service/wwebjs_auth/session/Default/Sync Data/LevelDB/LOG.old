@@ -1,2 +1,3 @@
-2026/03/25-09:25:53.479 1e19 Creating DB /app/whatsapp-service/wwebjs_auth/session/Default/Sync Data/LevelDB since it was missing.
-2026/03/25-09:25:53.490 1e19 Reusing MANIFEST /app/whatsapp-service/wwebjs_auth/session/Default/Sync Data/LevelDB/MANIFEST-000001
+2026/03/25-09:47:50.813 21d6 Reusing MANIFEST /app/whatsapp-service/wwebjs_auth/session/Default/Sync Data/LevelDB/MANIFEST-000001
+2026/03/25-09:47:50.814 21d6 Recovering log #3
+2026/03/25-09:47:50.814 21d6 Reusing old log /app/whatsapp-service/wwebjs_auth/session/Default/Sync Data/LevelDB/000003.log 
