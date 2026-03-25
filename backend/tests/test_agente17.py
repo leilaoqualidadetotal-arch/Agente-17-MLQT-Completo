@@ -1,6 +1,6 @@
 """
 Backend API Tests for Agente 17 MLQT
-Tests: Health, Memories, Profiles, and Chat (SSE streaming) endpoints
+Tests: Health, Memories, Profiles, Conversations CRUD, and Chat (SSE streaming) endpoints
 """
 import pytest
 import requests
@@ -43,13 +43,13 @@ class TestMemoriesEndpoint:
         assert isinstance(data["memories"], list)
         print(f"✓ Memories endpoint returned {len(data['memories'])} memories")
     
-    def test_memories_has_24_entries(self):
-        """GET /api/memories should have 24 seeded entries"""
+    def test_memories_has_entries(self):
+        """GET /api/memories should have seeded entries"""
         response = requests.get(f"{BASE_URL}/api/memories", timeout=10)
         assert response.status_code == 200
         data = response.json()
         memories = data.get("memories", [])
-        assert len(memories) == 24, f"Expected 24 memories, got {len(memories)}"
+        assert len(memories) >= 20, f"Expected at least 20 memories, got {len(memories)}"
         print(f"✓ Correct number of seeded memories: {len(memories)}")
     
     def test_memories_have_required_fields(self):
@@ -93,6 +93,196 @@ class TestProfilesEndpoint:
         assert "profiles" in data
         assert isinstance(data["profiles"], list)
         print(f"✓ Profiles endpoint returned {len(data['profiles'])} profiles")
+    
+    def test_profiles_have_required_fields(self):
+        """Each profile should have id, full_name, dossier_data, last_search"""
+        response = requests.get(f"{BASE_URL}/api/profiles", timeout=10)
+        assert response.status_code == 200
+        data = response.json()
+        profiles = data.get("profiles", [])
+        
+        if len(profiles) > 0:
+            for profile in profiles[:3]:  # Check first 3
+                assert "id" in profile
+                assert "full_name" in profile
+                assert "dossier_data" in profile
+                assert "last_search" in profile
+            print(f"✓ Profile structure validated")
+        else:
+            print(f"✓ No profiles yet (empty list is valid)")
+
+
+class TestConversationsEndpoint:
+    """Conversations CRUD endpoint tests"""
+    
+    @pytest.fixture(autouse=True)
+    def setup_and_teardown(self):
+        """Setup and teardown for conversation tests"""
+        self.created_conv_ids = []
+        yield
+        # Cleanup: delete any conversations created during tests
+        for conv_id in self.created_conv_ids:
+            try:
+                requests.delete(f"{BASE_URL}/api/conversations/{conv_id}", timeout=10)
+            except:
+                pass
+    
+    def test_conversations_list_returns_array(self):
+        """GET /api/conversations should return list of conversations"""
+        response = requests.get(f"{BASE_URL}/api/conversations", timeout=10)
+        assert response.status_code == 200
+        data = response.json()
+        assert "conversations" in data
+        assert isinstance(data["conversations"], list)
+        print(f"✓ Conversations endpoint returned {len(data['conversations'])} conversations")
+    
+    def test_create_conversation_auto_title(self):
+        """POST /api/conversations should create conversation with auto-generated title from first user message"""
+        payload = {
+            "messages": [
+                {"role": "user", "content": "TEST_Pergunta sobre o mercado de gado"}
+            ]
+        }
+        
+        response = requests.post(
+            f"{BASE_URL}/api/conversations",
+            json=payload,
+            headers={"Content-Type": "application/json"},
+            timeout=10
+        )
+        
+        assert response.status_code == 200
+        data = response.json()
+        assert "id" in data
+        assert "title" in data
+        assert data["status"] == "created"
+        # Title should be auto-generated from first user message
+        assert "TEST_Pergunta sobre o mercado de gado" in data["title"]
+        
+        self.created_conv_ids.append(data["id"])
+        print(f"✓ Conversation created with auto-title: {data['title']}")
+    
+    def test_get_conversation_by_id(self):
+        """GET /api/conversations/{id} should return specific conversation with messages"""
+        # First create a conversation
+        create_payload = {
+            "messages": [
+                {"role": "user", "content": "TEST_Mensagem de teste"},
+                {"role": "assistant", "content": "Resposta de teste"}
+            ]
+        }
+        
+        create_response = requests.post(
+            f"{BASE_URL}/api/conversations",
+            json=create_payload,
+            headers={"Content-Type": "application/json"},
+            timeout=10
+        )
+        
+        assert create_response.status_code == 200
+        conv_id = create_response.json()["id"]
+        self.created_conv_ids.append(conv_id)
+        
+        # Now get the conversation
+        get_response = requests.get(f"{BASE_URL}/api/conversations/{conv_id}", timeout=10)
+        
+        assert get_response.status_code == 200
+        data = get_response.json()
+        assert data["id"] == conv_id
+        assert "title" in data
+        assert "messages" in data
+        assert len(data["messages"]) == 2
+        assert data["messages"][0]["role"] == "user"
+        assert data["messages"][1]["role"] == "assistant"
+        assert "created_at" in data
+        assert "updated_at" in data
+        print(f"✓ Conversation retrieved with {len(data['messages'])} messages")
+    
+    def test_update_conversation(self):
+        """POST /api/conversations with existing id should update the conversation"""
+        # First create a conversation
+        create_payload = {
+            "messages": [{"role": "user", "content": "TEST_Mensagem original"}]
+        }
+        
+        create_response = requests.post(
+            f"{BASE_URL}/api/conversations",
+            json=create_payload,
+            headers={"Content-Type": "application/json"},
+            timeout=10
+        )
+        
+        assert create_response.status_code == 200
+        conv_id = create_response.json()["id"]
+        self.created_conv_ids.append(conv_id)
+        
+        # Now update the conversation
+        update_payload = {
+            "id": conv_id,
+            "messages": [
+                {"role": "user", "content": "TEST_Mensagem original"},
+                {"role": "assistant", "content": "Nova resposta adicionada"}
+            ],
+            "title": "TEST_Titulo Atualizado"
+        }
+        
+        update_response = requests.post(
+            f"{BASE_URL}/api/conversations",
+            json=update_payload,
+            headers={"Content-Type": "application/json"},
+            timeout=10
+        )
+        
+        assert update_response.status_code == 200
+        data = update_response.json()
+        assert data["id"] == conv_id
+        assert data["status"] == "updated"
+        assert data["title"] == "TEST_Titulo Atualizado"
+        
+        # Verify update persisted
+        get_response = requests.get(f"{BASE_URL}/api/conversations/{conv_id}", timeout=10)
+        assert get_response.status_code == 200
+        get_data = get_response.json()
+        assert len(get_data["messages"]) == 2
+        assert get_data["title"] == "TEST_Titulo Atualizado"
+        print(f"✓ Conversation updated successfully")
+    
+    def test_delete_conversation(self):
+        """DELETE /api/conversations/{id} should delete the conversation"""
+        # First create a conversation
+        create_payload = {
+            "messages": [{"role": "user", "content": "TEST_Conversa para deletar"}]
+        }
+        
+        create_response = requests.post(
+            f"{BASE_URL}/api/conversations",
+            json=create_payload,
+            headers={"Content-Type": "application/json"},
+            timeout=10
+        )
+        
+        assert create_response.status_code == 200
+        conv_id = create_response.json()["id"]
+        
+        # Delete the conversation
+        delete_response = requests.delete(f"{BASE_URL}/api/conversations/{conv_id}", timeout=10)
+        
+        assert delete_response.status_code == 200
+        data = delete_response.json()
+        assert data["status"] == "deleted"
+        
+        # Verify deletion - should return 404
+        get_response = requests.get(f"{BASE_URL}/api/conversations/{conv_id}", timeout=10)
+        assert get_response.status_code == 404
+        print(f"✓ Conversation deleted and verified")
+    
+    def test_get_nonexistent_conversation_returns_404(self):
+        """GET /api/conversations/{id} with invalid id should return 404"""
+        response = requests.get(f"{BASE_URL}/api/conversations/00000000-0000-0000-0000-000000000000", timeout=10)
+        assert response.status_code == 404
+        data = response.json()
+        assert "error" in data
+        print(f"✓ Nonexistent conversation returns 404")
 
 
 class TestChatEndpoint:

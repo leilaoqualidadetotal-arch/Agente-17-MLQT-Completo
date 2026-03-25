@@ -168,6 +168,15 @@ async def setup_database():
                     social_handles JSONB DEFAULT '{}'
                 );
             """)
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS conversations (
+                    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                    title TEXT NOT NULL DEFAULT 'Nova Conversa',
+                    messages JSONB NOT NULL DEFAULT '[]',
+                    created_at TIMESTAMPTZ DEFAULT NOW(),
+                    updated_at TIMESTAMPTZ DEFAULT NOW()
+                );
+            """)
         logger.info("Database setup completed successfully")
     except Exception as e:
         logger.error(f"Database setup error: {e}")
@@ -521,3 +530,94 @@ async def get_profiles():
         return {"profiles": profiles}
     except Exception as e:
         return JSONResponse({"profiles": [], "error": str(e)})
+
+
+@app.get("/api/conversations")
+async def list_conversations():
+    if not db_pool:
+        return JSONResponse({"conversations": []})
+    try:
+        async with db_pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT id, title, created_at, updated_at FROM conversations ORDER BY updated_at DESC LIMIT 50"
+            )
+            return {"conversations": [
+                {
+                    "id": str(r["id"]),
+                    "title": r["title"],
+                    "created_at": r["created_at"].isoformat(),
+                    "updated_at": r["updated_at"].isoformat()
+                }
+                for r in rows
+            ]}
+    except Exception as e:
+        return JSONResponse({"conversations": [], "error": str(e)})
+
+
+@app.get("/api/conversations/{conv_id}")
+async def get_conversation(conv_id: str):
+    if not db_pool:
+        return JSONResponse({"error": "Database not connected"}, status_code=500)
+    try:
+        async with db_pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT id, title, messages, created_at, updated_at FROM conversations WHERE id = $1", conv_id
+            )
+            if not row:
+                return JSONResponse({"error": "Conversa nao encontrada"}, status_code=404)
+            return {
+                "id": str(row["id"]),
+                "title": row["title"],
+                "messages": json.loads(row["messages"]),
+                "created_at": row["created_at"].isoformat(),
+                "updated_at": row["updated_at"].isoformat()
+            }
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
+@app.post("/api/conversations")
+async def save_conversation(request: Request):
+    if not db_pool:
+        return JSONResponse({"error": "Database not connected"}, status_code=500)
+    try:
+        data = await request.json()
+        conv_id = data.get("id")
+        messages = data.get("messages", [])
+        title = data.get("title", "")
+
+        if not title and messages:
+            for m in messages:
+                if m.get("role") == "user":
+                    title = m["content"][:60]
+                    break
+            if not title:
+                title = "Nova Conversa"
+
+        async with db_pool.acquire() as conn:
+            if conv_id:
+                await conn.execute("""
+                    UPDATE conversations SET messages = $1::jsonb, title = $2, updated_at = NOW()
+                    WHERE id = $3
+                """, json.dumps(messages), title, conv_id)
+                return {"id": conv_id, "title": title, "status": "updated"}
+            else:
+                row = await conn.fetchrow("""
+                    INSERT INTO conversations (title, messages) VALUES ($1, $2::jsonb)
+                    RETURNING id
+                """, title, json.dumps(messages))
+                return {"id": str(row["id"]), "title": title, "status": "created"}
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
+@app.delete("/api/conversations/{conv_id}")
+async def delete_conversation(conv_id: str):
+    if not db_pool:
+        return JSONResponse({"error": "Database not connected"}, status_code=500)
+    try:
+        async with db_pool.acquire() as conn:
+            await conn.execute("DELETE FROM conversations WHERE id = $1", conv_id)
+        return {"status": "deleted"}
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=500)
