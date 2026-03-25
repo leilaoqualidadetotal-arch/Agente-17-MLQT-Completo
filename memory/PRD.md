@@ -6,56 +6,53 @@ Transformar o Agente 17 em ferramenta de inteligencia de mercado e marketing de 
 ## Architecture
 - **Frontend**: React 18 on port 3000
 - **Backend**: FastAPI (Python) on port 8001
-- **Database**: Supabase PostgreSQL with pgvector
-- **AI**: OpenAI GPT-4o with function calling (streaming)
+- **Database**: Supabase PostgreSQL with pgvector (tables: auction_memories, buyer_profiles, conversations, users)
+- **AI**: OpenAI GPT-4o with function calling (streaming SSE)
 - **Web Search**: Tavily API
 - **Memory**: Supabase pgvector (text-embedding-3-small)
-- **Auth**: JWT with bcrypt password hashing
+- **Auth**: JWT + bcrypt
 
-## What's Been Implemented
+## What's Been Implemented (ALL DONE)
 
-### P0 - Core (ALL DONE)
-- [x] Chat streaming com OpenAI GPT-4o
-- [x] 6 Tools: searchWeb, getMarketTrends, generateBuyerDossier, saveMemory, recallMemory, updateBuyerDossier
-- [x] Supabase pgvector memory (24 memorias do 16o leilao)
+### Core
+- [x] Chat streaming com OpenAI GPT-4o + 6 tools
+- [x] RAG com pgvector (28+ memorias do 14o e 16o leilao)
 - [x] Premium UI (verde escuro + dourado)
-- [x] RAG system functional
 
-### P1 - Sidebar & Dossies (ALL DONE)
-- [x] Historico de conversas persistente
-- [x] Sidebar com abas Conversas + Compradores (20 perfis)
-- [x] Dossie completo (identificacao, compras, potencial, evento, web, notas)
+### Tools do Agente
+1. searchWeb - Pesquisa Tavily
+2. getMarketTrends - Cotacoes do mercado pecuario
+3. generateBuyerDossier - Dossie web + memoria
+4. saveMemory - Salvar na memoria vetorial
+5. recallMemory - Busca semantica na memoria
+6. updateBuyerDossier - **CRIA ou atualiza** dossie de comprador automaticamente
+
+### Features
+- [x] Sidebar: Conversas persistentes + Compradores (22+ perfis)
+- [x] Dossie completo: identificacao, compras, potencial, evento, web, notas
 - [x] Enriquecimento web (Tavily)
+- [x] Upload de arquivos (PDF, XLSX, DOCX, TXT, CSV, MD)
+- [x] Export de dossies em PDF (ReportLab)
+- [x] Auto-criacao de perfis para novos compradores
+- [x] Auto-atualizacao de dossies com novas informacoes
+- [x] Autenticacao JWT (register/login/logout)
 
-### P1 - Novas Features (ALL DONE - Feb 2026)
-- [x] **Upload de arquivos** no chat (PDF, XLSX, DOCX, TXT, CSV, MD) - extrai texto e envia ao agente
-- [x] **Export de dossies em PDF** - ReportLab com layout profissional
-- [x] **Auto-atualizacao de dossies** - tool updateBuyerDossier atualiza notas/secoes do comprador
-- [x] **Autenticacao JWT** - Register/Login/Logout com bcrypt + JWT tokens
+### Bug Fix (Feb 2026)
+- [x] updateBuyerDossier agora CRIA novos perfis automaticamente quando comprador nao existe
+- [x] System prompt com REGRAS CRITICAS para processamento de todos compradores de arquivos
+- [x] Novos compradores tambem salvos na memoria (auction_memories) para RAG
 
-### API Endpoints
-- GET /api/health
-- POST /api/auth/register, POST /api/auth/login, GET /api/auth/me
-- POST /api/chat (SSE streaming)
-- POST /api/upload (multipart/form-data)
-- GET /api/memories
-- GET /api/profiles, GET /api/profiles/{id}, POST /api/profiles/{id}/enrich
-- GET /api/profiles/{id}/pdf
-- GET/POST/DELETE /api/conversations
-
-### DB Tables
-- auction_memories (pgvector), buyer_profiles, conversations, users
-
-### Testing
-- Iteration 5: Backend 17/17 (100%), Frontend 100%
-- All previous iterations also 100%
-
-## Remaining Backlog
-
-### P2
-- [ ] Integracao com WhatsApp
+## Remaining Backlog (P2)
 - [ ] Score de propensao de compra automatico
+- [ ] Integracao com WhatsApp
 - [ ] Multi-idioma (ES, EN)
 
 ## Test Credentials
 - rodrigo@rcagropecuaria.com / qualidade2025
+
+## Testing History
+- Iteration 2: 11/11 backend, frontend 100%
+- Iteration 3: 18/18 backend, frontend 100%
+- Iteration 4: 24/24 backend, frontend 100%
+- Iteration 5: 17/17 backend, frontend 100%
+- Iteration 6: 22/22 (bug fix verified), frontend 100%
