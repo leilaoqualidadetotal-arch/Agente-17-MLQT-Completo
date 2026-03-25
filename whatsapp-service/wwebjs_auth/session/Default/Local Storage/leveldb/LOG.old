@@ -1,6 +1,3 @@
-2026/03/25-09:49:09.092 2283 Reusing MANIFEST /app/whatsapp-service/wwebjs_auth/session/Default/Local Storage/leveldb/MANIFEST-000001
-2026/03/25-09:49:09.092 2283 Recovering log #3
-2026/03/25-09:49:09.092 2283 Reusing old log /app/whatsapp-service/wwebjs_auth/session/Default/Local Storage/leveldb/000003.log 
-2026/03/25-09:50:09.094 2283 Level-0 table #5: started
-2026/03/25-09:50:09.097 2283 Level-0 table #5: 18304 bytes OK
-2026/03/25-09:50:09.099 2283 Delete type=0 #3
+2026/03/25-09:58:56.633 23b1 Reusing MANIFEST /app/whatsapp-service/wwebjs_auth/session/Default/Local Storage/leveldb/MANIFEST-000001
+2026/03/25-09:58:56.634 23b1 Recovering log #4
+2026/03/25-09:58:56.634 23b1 Reusing old log /app/whatsapp-service/wwebjs_auth/session/Default/Local Storage/leveldb/000004.log 

@@ -13,9 +13,10 @@ let currentQR = null;
 let connectionStatus = 'initializing';
 let connectedNumber = null;
 
-// Track message IDs to avoid processing duplicates or system-sent messages
-const sentBySystem = new Set();
+// Dedup: messages already forwarded to webhook
 const processedMessages = new Set();
+// Track: messages sent by our API (to prevent echo)
+const sentBySystem = new Set();
 
 const client = new Client({
   authStrategy: new LocalAuth({ dataPath: SESSION_DIR }),
@@ -23,15 +24,9 @@ const client = new Client({
     headless: true,
     executablePath: '/usr/bin/chromium',
     args: [
-      '--no-sandbox',
-      '--disable-setuid-sandbox',
-      '--disable-dev-shm-usage',
-      '--disable-accelerated-2d-canvas',
-      '--no-first-run',
-      '--disable-gpu',
-      '--single-process',
-      '--no-zygote',
-      '--disable-extensions',
+      '--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage',
+      '--disable-accelerated-2d-canvas', '--no-first-run', '--disable-gpu',
+      '--single-process', '--no-zygote', '--disable-extensions',
     ]
   }
 });
@@ -45,12 +40,8 @@ client.on('qr', async (qr) => {
 client.on('ready', async () => {
   currentQR = null;
   connectionStatus = 'connected';
-  try {
-    connectedNumber = client.info?.wid?.user || null;
-    console.log(`[WA] CONECTADO! Numero: ${connectedNumber}`);
-  } catch(e) {
-    console.log('[WA] CONECTADO!');
-  }
+  try { connectedNumber = client.info?.wid?.user || null; } catch(e) {}
+  console.log(`[WA] CONECTADO! Numero: ${connectedNumber}`);
 });
 
 client.on('authenticated', () => console.log('[WA] Autenticado'));
@@ -61,7 +52,7 @@ client.on('disconnected', (reason) => {
   setTimeout(() => client.initialize().catch(e => console.error('[WA] Erro reinit:', e.message)), 10000);
 });
 
-// Forward message to backend webhook
+// Forward incoming message to backend
 async function forwardToBackend(phone, text, pushName, messageId) {
   if (processedMessages.has(messageId)) return;
   processedMessages.add(messageId);
@@ -79,89 +70,40 @@ async function forwardToBackend(phone, text, pushName, messageId) {
     });
     clearTimeout(timeout);
     const result = await resp.json();
-    console.log(`[WA] << WEBHOOK resp: ${resp.status} -> ${JSON.stringify(result)}`);
+    console.log(`[WA] << WEBHOOK: ${resp.status} -> ${JSON.stringify(result)}`);
   } catch (err) {
     console.error(`[WA] !! WEBHOOK erro: ${err.message}`);
   }
 }
 
-// ========== MESSAGE HANDLERS ==========
+// ========== SINGLE MESSAGE HANDLER ==========
+// ONLY process messages that are NOT from the connected account.
+// This prevents the infinite loop: system sends msg -> message_create fires
+// -> handler forwards to backend -> backend replies -> sends msg -> LOOP.
 
-// Handler 1: Incoming messages from OTHER people
 client.on('message', async (msg) => {
+  // 'message' event fires ONLY for incoming messages from other people.
+  // It does NOT fire for messages sent by the connected account.
+  // This is the ONLY handler that forwards to the backend.
+
+  // Skip groups, broadcasts, empty
   if (msg.from.endsWith('@g.us') || msg.from === 'status@broadcast') return;
   if (!msg.body?.trim()) return;
 
   const phone = msg.from.replace('@c.us', '');
   const msgId = msg.id?._serialized || msg.id?.id || String(Date.now());
+  const text = msg.body.trim();
+  const pushName = msg._data?.notifyName || '';
 
-  console.log(`[WA] [message] de +${phone}: "${msg.body.trim().substring(0, 80)}"`);
-  await forwardToBackend(phone, msg.body.trim(), msg._data?.notifyName || '', msgId);
+  console.log(`[WA] RECEBIDA de +${phone} (${pushName}): "${text.substring(0, 100)}"`);
+  await forwardToBackend(phone, text, pushName, msgId);
 });
 
-// Handler 2: ALL messages (backup for incoming + self-test detection)
+// Log outgoing messages (for debugging only - NO forwarding to webhook)
 client.on('message_create', async (msg) => {
-  const msgId = msg.id?._serialized || msg.id?.id || '';
-
-  // Skip system-sent messages
-  if (sentBySystem.has(msgId)) {
-    sentBySystem.delete(msgId);
-    return;
-  }
-
-  // Skip already processed
-  if (processedMessages.has(msgId)) return;
-
-  // Skip groups and broadcasts
-  const chatId = msg.from || msg.to || '';
-  if (chatId.endsWith('@g.us') || chatId === 'status@broadcast') return;
-
-  const text = msg.body?.trim();
-  if (!text) return;
-
-  // Case A: Incoming from other person (backup if 'message' event didn't fire)
-  if (!msg.fromMe) {
-    const phone = msg.from.replace('@c.us', '').replace('@lid', '');
-    console.log(`[WA] [create-backup] de +${phone}: "${text.substring(0, 80)}"`);
-    await forwardToBackend(phone, text, msg._data?.notifyName || '', msgId);
-    return;
-  }
-
-  // Case B: fromMe = true -> This is either:
-  //   a) The user manually typing a reply in a guest conversation (self-test)
-  //   b) A message sent by the user from their phone (not via our API)
-  // In BOTH cases, if the message is in a 1:1 chat, we should check
-  // if the OTHER party is a guest and forward the message as their reply.
-  // 
-  // WHY: When testing with own number, the reply shows as fromMe with
-  // msg.to being a LID (internal WhatsApp ID), not a phone number.
-  // We can't match by msg.to. Instead, we ask the backend to match.
-  
-  // Get the chat to find the real phone number of the other person
-  try {
-    const chat = await msg.getChat();
-    if (chat.isGroup) return;
-    
-    // chat.id.user gives us the real phone number of the other person
-    const otherPhone = chat.id?.user || '';
-    if (!otherPhone || otherPhone.includes('lid')) {
-      // LID chat - this is likely a self-message or unresolvable
-      // Forward to backend with connected number as phone (self-test)
-      if (connectedNumber) {
-        console.log(`[WA] [self-test] "${text.substring(0, 80)}"`);
-        await forwardToBackend(connectedNumber, text, 'self-test', msgId);
-      }
-      return;
-    }
-
-    console.log(`[WA] [manual-msg] chat com +${otherPhone}: "${text.substring(0, 80)}"`);
-    await forwardToBackend(otherPhone, text, '', msgId);
-  } catch(e) {
-    // Fallback: try with connected number for self-test
-    if (connectedNumber) {
-      console.log(`[WA] [fallback-self] "${text.substring(0, 80)}"`);
-      await forwardToBackend(connectedNumber, text, 'self-test', msgId);
-    }
+  if (msg.fromMe) {
+    const to = msg.to?.replace('@c.us', '').replace(/@.*/, '') || '?';
+    console.log(`[WA] ENVIADA para +${to}: "${(msg.body || '').substring(0, 60)}..."`);
   }
 });
 
@@ -184,12 +126,12 @@ app.get('/qr', (req, res) => {
 app.post('/send', async (req, res) => {
   const { phone, message } = req.body;
   if (!phone || !message) return res.status(400).json({ error: 'phone e message obrigatorios' });
-  if (connectionStatus !== 'connected') return res.status(503).json({ error: 'WhatsApp nao conectado', status: connectionStatus });
+  if (connectionStatus !== 'connected') return res.status(503).json({ error: 'WhatsApp nao conectado' });
 
   try {
     let cleanPhone = phone.replace(/\D/g, '');
 
-    // For BR numbers, try both formats (with and without 9th digit)
+    // For BR numbers, try both formats (with/without 9th digit)
     const phonesToTry = [cleanPhone];
     if (cleanPhone.startsWith('55') && cleanPhone.length === 13) {
       phonesToTry.push('55' + cleanPhone.substring(2, 4) + cleanPhone.substring(5));
@@ -199,32 +141,28 @@ app.post('/send', async (req, res) => {
 
     let sentMsg = null;
     let lastError = null;
-
     for (const tryPhone of phonesToTry) {
       try {
-        const chatId = tryPhone + '@c.us';
-        sentMsg = await client.sendMessage(chatId, message);
+        sentMsg = await client.sendMessage(tryPhone + '@c.us', message);
         cleanPhone = tryPhone;
         break;
       } catch(e) {
         lastError = e;
-        console.log(`[WA] Falha com ${tryPhone}: ${e.message}. Tentando proximo...`);
+        console.log(`[WA] Falha ${tryPhone}: ${e.message}`);
       }
     }
 
-    if (!sentMsg) {
-      throw lastError || new Error('Falha ao enviar para todos os formatos');
-    }
+    if (!sentMsg) throw lastError || new Error('Falha ao enviar');
 
-    const sentId = sentMsg.id?._serialized || sentMsg.id?.id || '';
+    const sentId = sentMsg.id?._serialized || '';
     sentBySystem.add(sentId);
     setTimeout(() => sentBySystem.delete(sentId), 120000);
 
-    console.log(`[WA] ENVIADO para +${cleanPhone}: "${message.substring(0, 80)}..."`);
+    console.log(`[WA] API ENVIOU para +${cleanPhone}`);
     res.json({ success: true, messageId: sentId, status: 'sent', to: cleanPhone });
   } catch (err) {
-    console.error(`[WA] ERRO envio para ${phone}: ${err.message}`);
-    res.status(500).json({ error: `Erro ao enviar para ${phone}: ${err.message}` });
+    console.error(`[WA] ERRO envio: ${err.message}`);
+    res.status(500).json({ error: `Erro: ${err.message}` });
   }
 });
 

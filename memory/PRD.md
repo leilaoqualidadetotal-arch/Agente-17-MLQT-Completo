@@ -1,24 +1,30 @@
 # Agente 17 - PRD
 
 ## Stack
-- Backend: FastAPI, Supabase PostgreSQL
+- Backend: FastAPI, Supabase PostgreSQL, OpenAI GPT-4o
 - Frontend: React
-- IA: OpenAI GPT-4o (tool-calling + RAG)
 - WhatsApp: whatsapp-web.js + Chromium (porta 8085)
 
-## Bugs Corrigidos (25/03/2026)
-1. GuestView CSS faltante
-2. Baileys incompativel com Kubernetes
-3. Numero BR 9o digito: normalizacao fuzzy no webhook
-4. "No LID for user": removido getNumberId, envio direto com fallback de formato
-5. Auto-teste: msg.to era LID interno, fix: usar chat.id.user para resolver numero real
-6. Envio tenta ambos formatos BR (com/sem 9o digito) automaticamente
-7. Deduplicacao de mensagens
+## Bug Critico Corrigido (25/03/2026): Loop Infinito
+- Causa: handler `message_create` com `fromMe: true` encaminhava mensagens
+  enviadas pelo PROPRIO sistema ao webhook. Backend gerava resposta e enviava
+  de volta, disparando novamente o handler -> LOOP INFINITO.
+- Fix: REMOVIDO completamente o processamento de `fromMe` no `message_create`.
+  Agora APENAS o evento `message` (incoming de outras pessoas) encaminha ao webhook.
+  O `message_create` serve apenas para log.
 
-## Status Producao
-- WhatsApp conectado (Roberth, +553199394759)
-- 3 convidados ativos: Roberth (em_conversa), Jaqueline (engajado), Wando (engajado)
-- Conversas IA automaticas funcionando
+## Todos os Bugs Corrigidos
+1. GuestView CSS faltante
+2. Baileys incompativel -> migrado para whatsapp-web.js
+3. Numero BR 9o digito normalizacao
+4. "No LID for user" -> envio direto sem getNumberId
+5. Loop infinito -> handler unico (message only)
+6. Limpeza de dados de spam do Wando (45->4 msgs)
+
+## Convidados Ativos
+- Roberth (em_conversa, 3 msgs)
+- Jaqueline (engajado, 9 msgs)
+- Wando (em_conversa, 4 msgs)
 
 ## Backlog
 - P2: Enriquecimento web proativo
